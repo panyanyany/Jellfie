@@ -47,6 +47,7 @@ type StageProps = {
   allowDownloads?: boolean
   id?: string
   idPrefix?: string
+  workspace?: boolean
 }
 const backdrops = ['peach', 'lilac', 'lime', 'paper']
 const releaseBounces = ['soft', 'bouncy', 'extreme'] as const
@@ -60,7 +61,7 @@ export function JellfieStage(props: StageProps) {
 }
 
 /** 一个舞台实例拥有一份画布和运动监听；外部只传作品与下载权限。 */
-function Playground({ portrait, allowDownloads = false, id, idPrefix }: StageProps) {
+function Playground({ portrait, allowDownloads = false, id, idPrefix, workspace = false }: StageProps) {
   const locale = useLocale(), c = locale === 'zh' ? jellfieZh : jellfieEn
   const generatedId = useId()
   const prefix = idPrefix ?? generatedId
@@ -82,6 +83,7 @@ function Playground({ portrait, allowDownloads = false, id, idPrefix }: StagePro
   const [punch, setPunch] = useState(false)
   const [sound, setSound] = useState(true)
   const [wallpaperHost, setWallpaperHost] = useState<WallpaperHost>('lively')
+  const [wallpaperOpen, setWallpaperOpen] = useState(false)
   const [exporting, setExporting] = useState(false), exportingRef = useRef(false)
   const [wallpaperNotice, setWallpaperNotice] = useState<'saved' | 'error' | null>(null)
   const wallpaperState = wallpaperReadiness({ ready, busy: false, exporting, expression, photo: display.current })
@@ -221,26 +223,33 @@ function Playground({ portrait, allowDownloads = false, id, idPrefix }: StagePro
   const landmarkHint = activePet
     ? (hasLandmarks ? c.petEyeReady : c.petEyeNoFace)
     : (hasLandmarks ? c.expressionReady : c.expressionNoFace)
+  const wallpaperMessage = wallpaperState !== 'ready' ? c.wallpaper[wallpaperState] : wallpaperNotice ? c.wallpaper[wallpaperNotice] : c.wallpaper.ready
+  const wallpaperFeedback = <p id={controlId('wallpaper-status')} className="jf-small jf-wallpaper-feedback"
+    role={wallpaperNotice === 'error' ? 'alert' : 'status'} aria-live="polite">
+    {!workspace || wallpaperOpen || exporting || wallpaperNotice ? wallpaperMessage : null}
+  </p>
   const expressionHint = ready ? (expression ? (portrait.expressionAtlas ? c.expressionAtlas : landmarkHint) : c.expressionOff) : null
 
-  return <div className="jf jf-playground" id={id}><link rel="stylesheet" href={jellfieAsset('site.css')} precedence="jellfie" />
-    <div className="jf-playground-top"><span><i />{c.live}</span><button onClick={() => jelly.current?.reset()} title={c.reset} aria-label={c.reset} disabled={!ready}><RotateCcw size={18} /></button></div>
-    <div className={'jf-stage jf-bg-' + backdrop}>
-      <span className="jf-stage-star" aria-hidden>✳</span>
-      <span className="jf-stage-caption">{c.arrow}<svg viewBox="0 0 80 60" aria-hidden><path d="M5 8C70 0 62 36 36 44m0 0 15-1m-15 1 6-14" /></svg></span>
-      {!ready && (!portrait.expressionAtlas || portrait.src !== portrait.expressionAtlas) && <img className="jf-demo-fallback" src={portrait.src} alt={portrait.label} />}
-      <canvas ref={canvas} className={ready ? 'jf-canvas is-ready' : 'jf-canvas'} aria-label={c.stageLabel} />
-      <div className="jf-stage-tools">
-        <button className="jf-wobble" onClick={() => jelly.current?.jiggle()} disabled={!ready}><Hand size={17} />{c.wobble}</button>
-        <button className="jf-punch" aria-label={c.punch} aria-pressed={punch} title={punch ? c.punchOn : c.punchOff} aria-describedby={controlId('hit-hint')} disabled={!ready}
-          onClick={() => { const enabled = !punch; setPunch(enabled); jelly.current?.setPunchEnabled(enabled) }}><span aria-hidden>🥊</span></button>
-        <button className="jf-punch" aria-label={c.sound} aria-pressed={sound} title={sound ? c.soundOn : c.soundOff} disabled={!ready}
-          onClick={() => { const enabled = !sound; setSound(enabled); jelly.current?.setSoundEnabled(enabled) }}>{sound ? <Volume2 size={18} /> : <VolumeX size={18} />}</button>
+  return <div className={workspace ? 'jf-playground jf-workspace-stage' : 'jf jf-playground'} id={workspace ? undefined : id}><link rel="stylesheet" href={jellfieAsset('site.css')} precedence="jellfie" />
+    <div className="jf-playfield" id={workspace ? id : undefined}>
+      <div className="jf-playground-top"><span><i />{c.live}</span><button onClick={() => jelly.current?.reset()} title={c.reset} aria-label={c.reset} disabled={!ready}><RotateCcw size={18} /></button></div>
+      <div className={'jf-stage jf-bg-' + backdrop}>
+        <span className="jf-stage-star" aria-hidden>✳</span>
+        <span className="jf-stage-caption">{c.arrow}<svg viewBox="0 0 80 60" aria-hidden><path d="M5 8C70 0 62 36 36 44m0 0 15-1m-15 1 6-14" /></svg></span>
+        {!ready && (!portrait.expressionAtlas || portrait.src !== portrait.expressionAtlas) && <img className="jf-demo-fallback" src={portrait.src} alt={portrait.label} />}
+        <canvas ref={canvas} className={ready ? 'jf-canvas is-ready' : 'jf-canvas'} aria-label={c.stageLabel} />
+        <div className="jf-stage-tools">
+          <button className="jf-wobble" onClick={() => jelly.current?.jiggle()} disabled={!ready}><Hand size={17} />{c.wobble}</button>
+          <button className="jf-punch" aria-label={c.punch} aria-pressed={punch} title={punch ? c.punchOn : c.punchOff} aria-describedby={controlId('hit-hint')} disabled={!ready}
+            onClick={() => { const enabled = !punch; setPunch(enabled); jelly.current?.setPunchEnabled(enabled) }}><span aria-hidden>🥊</span></button>
+          <button className="jf-punch" aria-label={c.sound} aria-pressed={sound} title={sound ? c.soundOn : c.soundOff} disabled={!ready}
+            onClick={() => { const enabled = !sound; setSound(enabled); jelly.current?.setSoundEnabled(enabled) }}>{sound ? <Volume2 size={18} /> : <VolumeX size={18} />}</button>
+        </div>
+        <span className="jf-face-label">{portrait.label}</span>
       </div>
-      <span className="jf-face-label">{portrait.label}</span>
     </div>
     <div className="jf-editor">
-      <div className="jf-editor-heading"><strong>{c.controls}</strong></div>
+      <div className="jf-editor-heading"><strong>{workspace ? c.playSettings : c.controls}</strong></div>
       <JellfieSettings labels={c.settingsMenus} idPrefix={prefix}
         appearance={<>
           <div className="jf-editor-row">
@@ -276,21 +285,28 @@ function Playground({ portrait, allowDownloads = false, id, idPrefix }: StagePro
           <p id={controlId('hit-hint')} className="jf-small">{c.hitHint}</p>
         </>}
       />
-      <div className="jf-actions"><button className={motion ? 'jf-secondary is-active' : 'jf-secondary'} onClick={() => void toggleMotion()} disabled={!ready}><Smartphone size={17} />{motion ? c.motionOn : c.motion}</button>{allowDownloads && <button className="jf-save" onClick={save} disabled={!ready}><Download size={17} />{c.save}</button>}</div>
+      <div className="jf-actions">
+        {!workspace && <button className={motion ? 'jf-secondary is-active' : 'jf-secondary'} onClick={() => void toggleMotion()} disabled={!ready}><Smartphone size={17} />{motion ? c.motionOn : c.motion}</button>}
+        {allowDownloads && <button className="jf-save" onClick={save} disabled={!ready}><Download size={17} />{c.save}</button>}
+        {workspace && allowDownloads && <button type="button" className="jf-secondary" aria-expanded={wallpaperOpen} aria-controls={controlId('wallpaper-options')}
+          onClick={() => setWallpaperOpen(open => !open)}><Download size={17} aria-hidden />{c.wallpaper.shortLabel}</button>}
+      </div>
       {allowDownloads && <>
         <p className="jf-small">{c.saveHint}</p>
-        <div className="jf-wallpaper" aria-label={c.wallpaper.label}>
+        <div className="jf-wallpaper" id={controlId('wallpaper-options')} aria-label={c.wallpaper.label} hidden={workspace && !wallpaperOpen}>
           <label htmlFor={controlId('wallpaper-host')}>{c.wallpaper.software}</label>
           <select id={controlId('wallpaper-host')} value={wallpaperHost} disabled={exporting} onChange={event => setWallpaperHost(event.target.value === 'lively' ? 'lively' : 'wallpaper-engine')}>
             <option value="lively">{c.wallpaper.hosts.lively}</option><option value="wallpaper-engine">{c.wallpaper.hosts['wallpaper-engine']}</option>
           </select>
           <button id={controlId('wallpaper-download')} onClick={() => void saveWallpaper()} disabled={wallpaperState !== 'ready'} aria-describedby={controlId('wallpaper-status')}><Download size={17} />{exporting ? c.wallpaper.exporting : c.wallpaper.download}</button>
-          <p id={controlId('wallpaper-status')} className="jf-small" role={wallpaperNotice === 'error' ? 'alert' : 'status'} aria-live="polite">{wallpaperState !== 'ready' ? c.wallpaper[wallpaperState] : wallpaperNotice ? c.wallpaper[wallpaperNotice] : c.wallpaper.ready}</p>
+          {!workspace && wallpaperFeedback}
           {wallpaperState === 'ready' && !display.current?.sticker.landmarks && <p className="jf-small">{c.wallpaper.noFace}</p>}
           <p className="jf-small jf-wallpaper-guide">{c.wallpaper.guides[wallpaperHost].split('\n')[0]}</p>
           <p className="jf-small">{c.wallpaper.pending}</p>
         </div>
+        {workspace && wallpaperFeedback}
       </>}
+      {workspace && <button type="button" className={motion ? 'jf-secondary is-active jf-motion-tool' : 'jf-secondary jf-motion-tool'} onClick={() => void toggleMotion()} disabled={!ready}><Smartphone size={17} />{motion ? c.motionOn : c.motion}</button>}
       <p className="jf-small">{c.motionHint}</p>
       <p className="jf-status" role="status" aria-live="polite">{c[status]}</p>
       {error && <div className="jf-error" role="alert"><span>{c.errors[error]}</span><button onClick={() => setError(null)} aria-label={c.dismiss}><X size={16} /></button></div>}

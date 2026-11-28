@@ -3,14 +3,9 @@ import { demoLandmarks } from './demo-landmarks.mjs';
 export { demoLandmarks };
 
 const side = 640;
-/** 首页四格示例图集与 demo.png 共用同一 640×640 裁剪参数，直接复用预存 478 点坐标。 */
-export const demoAtlasLandmarks = mapStickerLandmarks(
-  demoLandmarks,
-  1254,
-  1254,
-  { x: 108, y: 83, w: 1059, h: 1074, scale: (side - 110) / 1074 },
-  side,
-);
+// 图集坐标与平静帧同时准备，首页无需再运行人脸模型。
+export { demoAtlasLandmarks } from './demo-landmarks.mjs';
+
 export function loadImage(url) {
   return new Promise((resolve, reject) => { const image = new Image(); image.onload = () => resolve(image); image.onerror = () => reject(new Error('decode')); image.src = url; });
 }

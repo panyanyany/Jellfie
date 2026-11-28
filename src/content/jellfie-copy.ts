@@ -1,10 +1,10 @@
 // 业务界面文案成对维护；公共品牌只由site配置提供。
 export const jellfieEn = {
   guides: 'Guides', dismiss: 'Dismiss message',
-  navPlay: 'Playground', navFaq: 'Good to know', language: '简体中文',
-  title: 'Featured faces.', titleAccent: 'Extra squishy.',
-  intro: 'Pull a cheek, give it a wobble, or try the boxing glove. Take your favorite portrait with you as a PNG or a Windows wallpaper.',
-  try: 'Play the featured portrait', create: 'Create a jelly portrait', createCat: 'Create a jelly cat', featured: 'Featured portraits', arrow: 'Go on. Pull a cheek.',
+  navPlay: 'Playground', navFaq: 'FAQ', language: '简体中文',
+  playHint: 'Pull a cheek and let go to watch it bounce back.',
+  chooseRole: 'Choose a character', humanRole: 'Portrait', catRole: 'Tabby cat', playSettings: 'Play settings',
+  create: 'Create a jelly portrait', createCat: 'Create a jelly cat', arrow: 'Go on. Pull a cheek.',
   live: 'Live playground', demo: 'Original AI-created demo portrait', demoCat: 'Original AI-created demo cat',
   stageLabel: 'Interactive jelly portrait. Drag to stretch, use Give it a wobble, or enable the boxing glove to punch.',
   ready: 'Grab, stretch, release. Repeat.', controls: 'Tune the feel',
@@ -41,7 +41,7 @@ export const jellfieEn = {
   save: 'Save PNG', saving: 'Saving…', saved: 'PNG saved. The downloaded image is static.',
   saveHint: 'Saves the current pose, blush, tears and bubble as a still PNG.',
   wallpaper: {
-    label: 'Windows interactive wallpaper', software: 'Wallpaper software',
+    label: 'Windows interactive wallpaper', shortLabel: 'Wallpaper', software: 'Wallpaper software',
     hosts: { lively: 'Lively', 'wallpaper-engine': 'Wallpaper Engine' },
     download: 'Download wallpaper ZIP', exporting: 'Preparing offline wallpaper…',
     processing: 'Finish processing the photo before exporting.', recognizing: 'Waiting for facial features before exporting…',
@@ -76,10 +76,10 @@ export type JellfieCopy = typeof jellfieEn
 
 export const jellfieZh: JellfieCopy = {
   guides: '使用指南', dismiss: '关闭提示',
-  navPlay: '玩一玩', navFaq: '你可能想知道', language: 'English',
-  title: '精选果冻，', titleAccent: '软弹加倍。',
-  intro: '拉拉脸颊，试试晃一晃，或者戴上拳套。喜欢的肖像可以保存为 PNG 或 Windows 互动壁纸。',
-  try: '试玩精选肖像', create: '创作我的果冻', createCat: '制作猫咪果冻', featured: '精选肖像', arrow: '来，拉一下脸颊。',
+  navPlay: '玩一玩', navFaq: '常见问题', language: 'English',
+  playHint: '拖动脸颊，松手看它弹回来。',
+  chooseRole: '选择角色', humanRole: '男性', catRole: '橘猫', playSettings: '玩法设置',
+  create: '创作我的果冻', createCat: '制作猫咪果冻', arrow: '来，拉一下脸颊。',
   live: '果冻游乐场', demo: '原创 AI 示例肖像', demoCat: '原创 AI 橘猫示例',
   stageLabel: '可互动的果冻肖像。普通点击无效果，拖拽可以拉伸；可按晃一晃，或开启拳击手套后点击击打。',
   ready: '拉一下，松手，再来一下。', controls: '调出你的手感',
@@ -116,7 +116,7 @@ export const jellfieZh: JellfieCopy = {
   save: '保存 PNG', saving: '正在保存…', saved: 'PNG 已保存，下载的是静态图片。',
   saveHint: '将当前表情、脸红、眼泪和气泡一起保存为静态 PNG。',
   wallpaper: {
-    label: 'Windows 互动壁纸', software: '壁纸软件',
+    label: 'Windows 互动壁纸', shortLabel: '互动壁纸', software: '壁纸软件',
     hosts: { lively: 'Lively', 'wallpaper-engine': 'Wallpaper Engine' },
     download: '下载壁纸 ZIP', exporting: '正在制作完整离线壁纸…',
     processing: '照片处理完成后才可导出。', recognizing: '等待五官识别完成后导出…',

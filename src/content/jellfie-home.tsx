@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowDown, MoveUpRight } from 'lucide-react'
+import { MoveUpRight } from 'lucide-react'
 import { localePath, site, type Locale } from '#/config/site'
 import { useLocale } from '#/lib/i18n'
 import { jellfieAsset } from './jellfie-asset'
@@ -46,35 +46,41 @@ export function JellfieHome() {
   const alternateLocale = locale === 'zh' ? 'en' : 'zh'
 
   return <div className="jf"><link rel="stylesheet" href={jellfieAsset('site.css')} precedence="jellfie" />
-    <header className="jf-nav">
+    <header className="jf-nav jf-home-nav">
       <a className="jf-logo" href={localePath(locale, '/')} aria-label={site.brandName}><span className="jf-mark" aria-hidden><i /><i /></span>{site.brandName.toLowerCase()}<span className="jf-logo-dot">.</span></a>
-      <a className="jf-language" href={localePath(alternateLocale, '/')} lang={alternateLocale === 'zh' ? 'zh-CN' : 'en'}>{c.language}<MoveUpRight size={14} /></a>
+      <nav aria-label={c.navPlay}><a href="#playground">{c.navPlay}</a><a href="#faq">{c.navFaq}</a></nav>
+      <div className="jf-home-nav-actions">
+        <a className="jf-language" href={localePath(alternateLocale, '/')} lang={alternateLocale === 'zh' ? 'zh-CN' : 'en'}>{c.language}<MoveUpRight size={14} /></a>
+      </div>
     </header>
     <main>
-      <section className="jf-hero" id="examples" aria-labelledby="jf-title">
-        <div className="jf-hero-copy">
-          <h1 id="jf-title"><span className="jf-h1-label">{site.keyword}</span>{c.title}<br /><em>{c.titleAccent}</em></h1>
-          <p className="jf-intro">{c.intro}</p>
-          <div className="jf-feature-actions">
-            <a className="jf-primary" href="#playground">{c.try}<ArrowDown size={18} /></a>
-          </div>
-          {featuredPortraits.length > 1 && <div className="jf-featured-list" role="group" aria-label={c.featured}>
-            {featuredPortraits.map(portrait => <button type="button" key={portrait.asset} aria-pressed={portrait.asset === selected.asset} onClick={() => setSelected(portrait)}>
-              <img src={jellfieAsset(portrait.asset)} alt="" />{portrait.label[locale]}
-            </button>)}
-          </div>}
+      <section className="jf-home" id="examples" aria-labelledby="jf-title">
+        <div className="jf-home-intro">
+          <h1 id="jf-title">{c.live}</h1>
+          <p>{c.playHint}</p>
         </div>
-        <JellfieStage
-          portrait={{
-            ...selected,
-            src: jellfieAsset(selected.asset),
-            expressionAtlas: selected.atlas ? jellfieAsset(selected.atlas) : undefined,
-            label: selected.label[locale],
-          }}
-          id="playground"
-          idPrefix="jf"
-          allowDownloads
-        />
+        <div className="jf-workspace">
+          <section className="jf-workspace-roles" aria-labelledby="jf-role-title">
+            <h2 id="jf-role-title">{c.chooseRole}</h2>
+            <div className="jf-featured-list" role="group" aria-labelledby="jf-role-title">
+              {featuredPortraits.map(portrait => <button type="button" key={portrait.asset} aria-pressed={portrait.asset === selected.asset} onClick={() => setSelected(portrait)}>
+                <img src={jellfieAsset(portrait.asset)} alt="" />{portrait.subject === 'pet' ? c.catRole : c.humanRole}
+              </button>)}
+            </div>
+          </section>
+          <JellfieStage
+            portrait={{
+              ...selected,
+              src: jellfieAsset(selected.asset),
+              expressionAtlas: selected.atlas ? jellfieAsset(selected.atlas) : undefined,
+              label: selected.label[locale],
+            }}
+            id="playground"
+            idPrefix="jf"
+            allowDownloads
+            workspace
+          />
+        </div>
       </section>
       <section className="jf-faq" id="faq"><h2>{c.faqTitle}</h2><div>{c.faqs.map(item => <details key={item.q}><summary>{item.q}<span aria-hidden>+</span></summary><p>{item.a}</p></details>)}</div></section>
     </main>
