@@ -1,0 +1,12 @@
+public/assets/jellfie/vendor/pet-e26465d9aa3ab8eb/ort-wasm-simd-threaded.mjs
+public/assets/jellfie/vendor/pet-e26465d9aa3ab8eb/ort-wasm-simd-threaded.wasm
+public/assets/jellfie/vendor/pet-e26465d9aa3ab8eb/ort.wasm.min.mjs
+public/assets/jellfie/vendor/pet-e26465d9aa3ab8eb/rtmpose-ap10k-int8.onnx
+public/assets/jellfie/vendor/pet-e26465d9aa3ab8eb/u2netp.onnx
+public/assets/jellfie/vendor/vision-a5933cb1d6f74f49/face_landmarker.task
+public/assets/jellfie/vendor/vision-a5933cb1d6f74f49/selfie-multiclass.tflite
+public/assets/jellfie/vendor/vision-a5933cb1d6f74f49/vision_bundle.mjs
+public/assets/jellfie/vendor/vision-a5933cb1d6f74f49/wasm/vision_wasm_internal.js
+public/assets/jellfie/vendor/vision-a5933cb1d6f74f49/wasm/vision_wasm_internal.wasm
+public/assets/jellfie/vendor/vision-a5933cb1d6f74f49/wasm/vision_wasm_module_internal.js
+public/assets/jellfie/vendor/vision-a5933cb1d6f74f49/wasm/vision_wasm_module_internal.wasm

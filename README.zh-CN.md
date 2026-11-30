@@ -4,13 +4,12 @@
 
 需要 Node.js 24 和 pnpm 10.33.0。
 
-```sh
-pnpm install --frozen-lockfile
-pnpm dev
-```
+## 自托管即时创作
 
-打开 Vite 打印的地址，中文入口为 `/zh/`。`pnpm check` 检查类型，`pnpm test` 运行壁纸测试，`pnpm build` 将静态站构建到 `dist/`。把产物放到 HTTP 站点的根路径即可。示例无需账号、后端接口或识别模型。
+将 `.env.example` 复制为 `.env`。填写 Turnstile 公钥与私钥、图片审核密钥和至少一组中转。基础地址填到 `/v1` 即可，程序会补上 `/images/edits`。
+按 [studio-assets.txt](studio-assets.txt) 放置浏览器模型文件后再构建。来源见[素材说明](public/jellfie/THIRD_PARTY.md)。缺少必需文件时，服务会关闭创作。
+运行 `pnpm install --frozen-lockfile`、`pnpm build` 和 `pnpm studio`，打开 `http://127.0.0.1:4173/zh/create/`。
+对外托管时，将 `STUDIO_ORIGIN` 设置为站点来源，使用真实的 Turnstile 密钥，并在反向代理限制创作 API 调用频率。
+只开发游乐场时可以运行 `pnpm dev`。创作使用上面的同源 Node 入口。
 
-本仓库提供静态游乐场。上传创作和托管服务属于完整应用。
-
-代码采用 MIT 许可证。见 [LICENSE](LICENSE) 和[素材说明](public/jellfie/THIRD_PARTY.md)。
+代码采用 [MIT 许可证](LICENSE)。

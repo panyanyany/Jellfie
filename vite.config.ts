@@ -7,5 +7,5 @@ export default defineConfig({
   envDir: false,
   resolve: { tsconfigPaths: true },
   plugins: [react(), jellfieAssetsPlugin(), jellfieWallpaperPlugin()],
-  build: { rolldownOptions: { input: ['index.html', 'zh/index.html'] } },
+  build: { rolldownOptions: { input: ['index.html', 'zh/index.html', 'create/index.html', 'zh/create/index.html'] } },
 })

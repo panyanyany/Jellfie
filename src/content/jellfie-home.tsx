@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { MoveUpRight } from 'lucide-react'
+import { ArrowRight, MoveUpRight } from 'lucide-react'
 import { localePath, site, type Locale } from '#/config/site'
 import { useLocale } from '#/lib/i18n'
 import { jellfieAsset } from './jellfie-asset'
@@ -39,11 +39,12 @@ const featuredPortraits: readonly [FeaturedPortrait, ...FeaturedPortrait[]] = [
   },
 ]
 
-/** 双语静态示例首页。 */
+/** 静态和完整应用共用游客首页，后者额外提供创作导航。 */
 export function JellfieHome() {
   const locale = useLocale(), c = locale === 'zh' ? jellfieZh : jellfieEn
   const [selected, setSelected] = useState<FeaturedPortrait>(featuredPortraits[0])
   const alternateLocale = locale === 'zh' ? 'en' : 'zh'
+  const createPath = localePath(locale, '/create/')
 
   return <div className="jf"><link rel="stylesheet" href={jellfieAsset('site.css')} precedence="jellfie" />
     <header className="jf-nav jf-home-nav">
@@ -51,6 +52,7 @@ export function JellfieHome() {
       <nav aria-label={c.navPlay}><a href="#playground">{c.navPlay}</a><a href="#faq">{c.navFaq}</a></nav>
       <div className="jf-home-nav-actions">
         <a className="jf-language" href={localePath(alternateLocale, '/')} lang={alternateLocale === 'zh' ? 'zh-CN' : 'en'}>{c.language}<MoveUpRight size={14} /></a>
+        {createPath && <a className="jf-primary" href={createPath}>{c.create}<ArrowRight size={17} aria-hidden /></a>}
       </div>
     </header>
     <main>
@@ -67,6 +69,7 @@ export function JellfieHome() {
                 <img src={jellfieAsset(portrait.asset)} alt="" />{portrait.subject === 'pet' ? c.catRole : c.humanRole}
               </button>)}
             </div>
+            {createPath && <a className="jf-demo-link" href={`${createPath}?subject=cat`}>{c.createCat}<ArrowRight size={15} aria-hidden /></a>}
           </section>
           <JellfieStage
             portrait={{

@@ -162,6 +162,8 @@
 .jf-studio .jf-studio-submit{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 15px;text-align:left;border:1px solid var(--jf-ink);border-radius:10px;background:oklch(94% .15 108);color:var(--jf-ink);font-weight:800;box-shadow:2px 3px 0 var(--jf-ink)}
 .jf-studio-submit:disabled{box-shadow:none}
 .jf-studio-error{color:oklch(43% .17 27);font-size:13px}
+.jf-studio-captcha{display:grid;gap:8px;overflow-x:auto}
+.jf-studio-captcha-error{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:oklch(43% .17 27);font-size:13px}
 .jf-studio-step-title{font-size:16px;font-weight:800}
 .jf-studio-review{display:grid;gap:10px}
 .jf-studio-review-actions{display:flex;flex-wrap:wrap;gap:10px}

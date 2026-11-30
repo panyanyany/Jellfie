@@ -10,16 +10,19 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && vite build --config vite.studio.config.ts --ssr src/studio-server.ts --outDir dist-studio",
     "preview": "vite preview",
     "check": "tsc --noEmit",
-    "test": "vitest run --maxWorkers=1 --no-file-parallelism"
+    "test": "vitest run --maxWorkers=1 --no-file-parallelism",
+    "studio": "node --env-file-if-exists=.env dist-studio/studio-server.js"
   },
   "dependencies": {
     "fflate": "0.8.3",
     "lucide-react": "1.21.0",
     "react": "19.2.7",
-    "react-dom": "19.2.7"
+    "react-dom": "19.2.7",
+    "hono": "4.13.13",
+    "@hono/node-server": "2.1.5"
   },
   "devDependencies": {
     "@types/node": "25.9.3",

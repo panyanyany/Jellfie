@@ -3,3 +3,6 @@ dist/
 .env*
 .local/
 .tmp/
+!/.env.example
+dist-studio/
+/public/assets/jellfie/vendor/
