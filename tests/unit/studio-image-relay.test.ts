@@ -247,6 +247,31 @@ describe('DefAPI GPT-Image-2', () => {
     expect(send.mock.calls.map(([url]) => String(url))).toEqual([submit, first])
   })
 
+  it('明确拒绝后的备选提交拥有独立的 180 秒，超过旧总等待窗口仍可成功', async () => {
+    vi.useFakeTimers()
+    const timer = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
+      const controller = new AbortController()
+      setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms)
+      return controller.signal
+    })
+    try {
+      const send = vi.fn<typeof fetch>((url, init) => new Promise((resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+        const response = url === submit ? () => new Response(null, { status: 401 })
+          : () => Response.json({ data: [{ b64_json: sample.toString('base64') }] })
+        setTimeout(() => resolve(response()), 100_000)
+      }))
+      const pending = generateStudioPreview(photo, configured, signal(), send, 'grid', 'face', vi.fn())
+      const check = expect(pending).resolves.toMatchObject({ type: 'image/jpeg' })
+      await vi.advanceTimersByTimeAsync(200_000)
+      await check
+      expect(send.mock.calls.map(([url]) => String(url))).toEqual([submit, first])
+    } finally {
+      timer.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
   it('用实际 UTF-8 包装和 Base64 长度判定上游 JSON 上限', async () => {
     const prompt = '保留原貌'
     const limit = 10 * 1024 * 1024
@@ -350,5 +375,41 @@ describe('DefAPI GPT-Image-2', () => {
     await expect(generateStudioPreview(photo, configured, controller.signal, send, 'grid', 'face', vi.fn()))
       .rejects.toMatchObject({ code: 'studio_generation_uncertain' })
     expect(send.mock.calls.map(([url]) => String(url))).toEqual([submit, query])
+  })
+
+  it('恢复已有任务只查询同一编号，并使用原期限剩余的时间', async () => {
+    vi.useFakeTimers()
+    const timer = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
+      const controller = new AbortController()
+      setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms)
+      return controller.signal
+    })
+    try {
+      const send = vi.fn<typeof fetch>(async (_url, init) => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+      }))
+      const deadlineAt = Date.now() + 250
+      const resumed = generateStudioPreview(photo, configured, signal(), send, 'grid', 'face', vi.fn(), undefined, {
+        resumeDefApi: { taskId: 'task-test', relayIndex: 0, deadlineAt },
+      })
+      const check = expect(resumed).rejects.toMatchObject({ code: 'studio_generation_uncertain' })
+      await vi.advanceTimersByTimeAsync(249)
+      expect(send.mock.calls.map(([url, init]) => [String(url), init?.method ?? 'GET'])).toEqual([[query, 'GET']])
+      expect(send.mock.calls[0]?.[1]?.signal?.aborted).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await check
+      expect(send).toHaveBeenCalledTimes(1)
+    } finally {
+      timer.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  it('已过期任务不能继续查单或再次提交', async () => {
+    const send = vi.fn<typeof fetch>()
+    await expect(generateStudioPreview(photo, configured, signal(), send, 'grid', 'face', vi.fn(), undefined, {
+      resumeDefApi: { taskId: 'task-test', relayIndex: 0, deadlineAt: Date.now() - 1 },
+    })).rejects.toMatchObject({ code: 'studio_generation_uncertain' })
+    expect(send).not.toHaveBeenCalled()
   })
 })

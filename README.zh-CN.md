@@ -15,4 +15,6 @@
 对外托管时，将 `STUDIO_ORIGIN` 设置为站点来源，使用真实的 Turnstile 密钥，并在反向代理限制创作 API 调用频率。
 只开发游乐场时可以运行 `pnpm dev`。创作使用上面的同源 Node 入口。
 
+浏览器通过短请求轮询本站创作任务，Node 进程在后台运行 Redis 队列。为 Redis 设置内存上限时，请使用 `noeviction`，保留排队任务和防重复提交记录。
+
 代码采用 [MIT 许可证](LICENSE)。

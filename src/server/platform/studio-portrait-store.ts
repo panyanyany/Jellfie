@@ -28,7 +28,7 @@ const imageTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
 const redisDependencyErrors = /^(?:(?:READONLY|OOM|MISCONF|NOREPLICAS|NOAUTH|WRONGPASS|NOPERM|LOADING|MASTERDOWN|CLUSTERDOWN|BUSY|MOVED|ASK)\b|ERR The user executing the script can't run this command)/
 
 // 只接受当前 Redis 进程写入的头部图。重启、故障转移或载入旧快照时，不能丢了认领后重复付费。
-const readServerId = `
+export const readStudioRedisServerId = `
 local serverId = string.match(redis.call('INFO', 'server'), 'run_id:([0-9a-f]+)')
 if not serverId or string.len(serverId) ~= 40 then
   return redis.error_reply('LOADING Studio Redis server identity unavailable')
@@ -40,13 +40,13 @@ if not redis.acl_check_cmd or not redis.acl_check_cmd('EXPIRE', KEYS[1], ARGV[4]
   return redis.error_reply('NOPERM Studio portrait expiry permission required')
 end
 if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
-${readServerId}
+${readStudioRedisServerId}
 redis.call('HSET', KEYS[1], 'image', ARGV[1], 'type', ARGV[2], 'subject', ARGV[3], 'server', serverId)
 redis.call('EXPIRE', KEYS[1], ARGV[4])
 return 1`
 const claimPortrait = `
 if redis.call('PTTL', KEYS[1]) <= 0 then return {'missing'} end
-${readServerId}
+${readStudioRedisServerId}
 if redis.call('HGET', KEYS[1], 'server') ~= serverId then return {'missing'} end
 if redis.call('HEXISTS', KEYS[1], 'claim') == 1 then return {'used'} end
 local record = redis.call('HMGET', KEYS[1], 'image', 'type', 'subject')
@@ -64,13 +64,18 @@ type StudioPortraitClaim =
   | { status: 'used' }
   | { status: 'claimed'; claimId: string; image: Blob; subject: StudioSubject }
 
-/** 隔离不同访问来源的草稿，复用无重放、有界的 Redis 连接。 */
-export function createStudioPortraitStore(redis: ApiRedis | (() => ApiRedis), origin: string) {
-  const prefix = 'jellfie:studio:portrait:v1:' + Buffer.from(new URL(origin).origin).toString('base64url') + ':'
-  const key = (id: string) => prefix + id
+/** 头像和任务使用同一来源边界，防止共用 Redis 的站点串读。 */
+export function studioRedisOriginKey(origin: string) {
+  return Buffer.from(new URL(origin).origin).toString('base64url')
+}
 
-  /** 连接故障与 Redis 拒绝写入都能与过期草稿区分，响应不包含 Redis 参数。 */
-  async function run<T>(command: (client: Redis) => Promise<T>) {
+export function studioPortraitRedisPrefix(origin: string) {
+  return 'jellfie:studio:portrait:v1:' + studioRedisOriginKey(origin) + ':'
+}
+
+/** 创作共用 Redis 失败映射，服务端错误不包含连接参数。 */
+export function studioRedisExecutor(redis: ApiRedis | (() => ApiRedis)) {
+  return async function run<T>(command: (client: Redis) => Promise<T>) {
     try { return await (typeof redis === 'function' ? redis() : redis).run(command) }
     catch (error) {
       if (error instanceof NativeConfigurationError ||
@@ -84,6 +89,13 @@ export function createStudioPortraitStore(redis: ApiRedis | (() => ApiRedis), or
       throw error
     }
   }
+}
+
+/** 隔离不同访问来源的草稿，复用无重放、有界的 Redis 连接。 */
+export function createStudioPortraitStore(redis: ApiRedis | (() => ApiRedis), origin: string) {
+  const prefix = studioPortraitRedisPrefix(origin)
+  const key = (id: string) => prefix + id
+  const run = studioRedisExecutor(redis)
 
   return {
     /** 状态查询仅检查连接，不为匿名 GET 写入 Redis。 */
@@ -129,8 +141,12 @@ export function createStudioPortraitStore(redis: ApiRedis | (() => ApiRedis), or
 
 export type StudioPortraitStore = ReturnType<typeof createStudioPortraitStore>
 
-/** 只在创作实际读取仓储时校验配置并建连接。错误配置保留静态页面，也绝不改连默认地址。 */
-export function createNodeStudioPortraitStore(env: NativeConfigurationInput, origin: string) {
+/** 只在实际读取创作仓储时校验配置并建立连接。 */
+export function createNodeStudioRedis(env: NativeConfigurationInput) {
   let redis: ApiRedis | undefined
-  return createStudioPortraitStore(() => redis ??= createApiRedis(studioPortraitRedisUrl(env), { verifyDatabaseSelection: true }), origin)
+  return () => redis ??= createApiRedis(studioPortraitRedisUrl(env), { verifyDatabaseSelection: true })
+}
+
+export function createNodeStudioPortraitStore(env: NativeConfigurationInput, origin: string) {
+  return createStudioPortraitStore(createNodeStudioRedis(env), origin)
 }

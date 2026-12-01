@@ -4,7 +4,8 @@ import { ApiError, base64Encode, cleanSecret } from './util'
 const DEFAULT_API_BASE = 'https://openrouter.ai/api/v1'
 const DEFAULT_IMAGE_MODERATION_MODEL = 'bytedance-seed/seed-2.0-mini'
 const DEFAULT_TIMEOUT_MS = 10_000
-const RETRY_DELAY_MS = 250
+const REVIEW_BUDGET_MS = 25_000
+const RETRY_DELAY_MS = 500
 const MAX_REASON_LENGTH = 200
 
 const MODERATION_CATEGORIES = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'None'] as const
@@ -174,10 +175,11 @@ async function requestModerationOnce(
   dataUrl: string,
   config: StudioModerationConfig,
   signal: AbortSignal,
+  budget: AbortSignal,
   fetcher: typeof fetch,
   observation: ReturnType<StudioDiagnostics['begin']>,
 ): Promise<StudioModerationVerdict> {
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(config.timeoutMs)])
+  const deadline = AbortSignal.any([signal, budget, AbortSignal.timeout(Math.min(config.timeoutMs, REVIEW_BUDGET_MS))])
   const endpoint = `${config.baseUrl.replace(/\/$/, '')}/chat/completions`
   let response: Response
   try {
@@ -213,11 +215,13 @@ async function requestModerationOnce(
   let body: unknown
   try {
     body = await readStudioJson(response, 64 * 1024, undefined, observation.bodyText)
+    deadline.throwIfAborted()
   } catch (error) {
     observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout'
       : error instanceof StudioResponseTooLarge ? 'response_too_large'
       : error instanceof SyntaxError ? 'invalid_json' : 'transport_error')
-    if (response.status >= 500 || response.status === 429) throw new RetryableModerationError()
+    signal.throwIfAborted()
+    if (deadline.aborted || response.status >= 500 || response.status === 429) throw new RetryableModerationError()
     throw new ApiError(503, 'moderation_unavailable')
   }
 
@@ -278,7 +282,7 @@ function waitRetryDelay(ms: number, signal: AbortSignal) {
  * 在调用付费生图前审核用户上传或待确认图片：
  * - 命中中国政治人物（S6）抛 422 studio_moderation_political；
  * - 命中其他内容安全违规（S1-S5）抛 422 studio_moderation_unsafe；
- * - 缺配置抛 503 moderation_not_configured；超时/异常重试 1 次后仍失败抛 503 moderation_unavailable（fail-closed）。
+ * - 缺配置抛 503 moderation_not_configured；暂时故障最多再试两次，共用 25 秒，仍失败时禁止生图。
  */
 export async function moderateStudioImage(
   photo: File,
@@ -291,28 +295,27 @@ export async function moderateStudioImage(
   const config = resolveStudioModerationConfig(env)
   if (!config) throw new ApiError(503, 'moderation_not_configured')
 
+  const budget = AbortSignal.timeout(REVIEW_BUDGET_MS)
+  const retrySignal = AbortSignal.any([signal, budget])
   const bytes = new Uint8Array(await photo.arrayBuffer())
   const mime = photo.type || 'image/jpeg'
   const dataUrl = `data:${mime};base64,${base64Encode(bytes)}`
 
-  for (let attempt = 0; attempt < 2; attempt++) {
-    if (signal.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError')
-    if (attempt > 0 && retryDelayMs > 0) {
-      await waitRetryDelay(retryDelayMs, signal)
-    }
+  for (let attempt = 0; attempt < 3; attempt++) {
+    signal.throwIfAborted()
+    if (budget.aborted) break
     try {
-      const verdict = await requestModerationOnce(dataUrl, config, signal, fetcher,
+      if (attempt > 0 && retryDelayMs > 0) await waitRetryDelay(retryDelayMs * attempt, retrySignal)
+      const verdict = await requestModerationOnce(dataUrl, config, signal, budget, fetcher,
         diagnostics.begin('moderation', attempt + 1, { url: config.baseUrl, model: config.model, secret: config.apiKey }))
       if (!verdict.safe) {
         throw new ApiError(422, verdict.category === 'S6' ? 'studio_moderation_political' : 'studio_moderation_unsafe')
       }
       return verdict
     } catch (error) {
-      if (error instanceof RetryableModerationError) {
-        if (signal.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError')
-        continue
-      }
-      throw error
+      signal.throwIfAborted()
+      if (budget.aborted) break
+      if (!(error instanceof RetryableModerationError)) throw error
     }
   }
   throw new ApiError(503, 'moderation_unavailable')

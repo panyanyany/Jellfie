@@ -1,4 +1,4 @@
-import { defApiModel, defApiOrigin, defApiRequestTooLarge, defApiSubmit, requestDefApiImage } from './studio-defapi'
+import { defApiModel, defApiOrigin, defApiRequestTooLarge, defApiSubmit, requestDefApiImage, resumeDefApiImage, startStudioSubmission, type StudioGenerationLifecycle } from './studio-defapi'
 import { createStudioDiagnostics, readStudioJson } from './studio-diagnostics'
 import { site } from '#/config/site'
 import { isStudioGridSize, type StudioSubject } from '#/shared/studio-grid'
@@ -210,35 +210,51 @@ export async function generateStudioPreview(
   request: typeof fetch = (input, init) => fetch(input, init), kind: 'grid' | 'portrait' = 'grid', subject: StudioSubject = 'face',
   download?: StudioImageDownload,
   diagnostics = createStudioDiagnostics(),
+  lifecycle?: StudioGenerationLifecycle,
 ) {
   const invalidCode = kind === 'portrait' ? 'studio_invalid_portrait' : 'studio_invalid_grid'
   const prompts = subject === 'cat'
     ? { portrait: catPortraitPrompt, grid: catExpressionSheetPrompt }
     : { portrait: portraitPrompt, grid: expressionSheetPrompt }
-  const deadline = AbortSignal.any([signal, AbortSignal.timeout(95_000)])
+  /** 新提交与恢复查询使用同一成品下载及图片校验边界。 */
+  async function resultFromDefApi(result: { imageUrl: string; deadline: AbortSignal }, relay: StudioRelay, relayIndex: number) {
+    const { imageUrl, deadline } = result
+    // 成品链接可能带签名，诊断只使用已知的中转地址。
+    const observation = diagnostics.begin('generation_result', 1, { url: relay.endpoint, model: relay.model, relay: relayIndex + 1 })
+    const bytes = await readRelayImage({ url: imageUrl }, relay, deadline, request, invalidCode, download).then(image => {
+      deadline.throwIfAborted()
+      return image
+    }).catch(() => {
+      observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout' : 'result_unavailable')
+      throw new ApiError(502, deadline.aborted ? 'studio_generation_uncertain' : invalidCode)
+    })
+    const image = validatedStudioImage(bytes, kind)
+    if (!image) {
+      observation.finish('invalid_result')
+      throw new ApiError(502, invalidCode)
+    }
+    observation.finish('ok')
+    return image
+  }
+
+  if (lifecycle?.resumeDefApi) {
+    const checkpoint = lifecycle.resumeDefApi
+    const relay = relays[checkpoint.relayIndex]
+    if (relay?.protocol !== 'defapi' || !download) throw new ApiError(502, 'studio_generation_uncertain')
+    const resumed = await resumeDefApiImage(checkpoint, kind, relay.key, signal, request, diagnostics)
+    return resultFromDefApi(resumed, relay, checkpoint.relayIndex)
+  }
   let requestTooLarge = false
   for (const [relayIndex, relay] of relays.entries()) {
     if (relay.protocol === 'defapi') {
       if (!download) throw new ApiError(503, 'studio_unavailable')
-      const url = await requestDefApiImage(photo, prompts[kind], kind, relay.key, deadline, request, diagnostics, relayIndex + 1)
-      if (url === defApiRequestTooLarge) {
+      const submitted = await requestDefApiImage(photo, prompts[kind], kind, relay.key, signal, request, diagnostics, relayIndex + 1, lifecycle)
+      if (submitted === defApiRequestTooLarge) {
         requestTooLarge = true
         continue
       }
-      if (!url) continue
-      // 成品链接可能带签名，诊断只使用已知的中转地址。
-      const observation = diagnostics.begin('generation_result', 1, { url: relay.endpoint, model: relay.model, relay: relayIndex + 1 })
-      const bytes = await readRelayImage({ url }, relay, deadline, request, invalidCode, download).catch(() => {
-        observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout' : 'result_unavailable')
-        throw new ApiError(502, deadline.aborted ? 'studio_generation_uncertain' : invalidCode)
-      })
-      const result = validatedStudioImage(bytes, kind)
-      if (!result) {
-        observation.finish('invalid_result')
-        throw new ApiError(502, invalidCode)
-      }
-      observation.finish('ok')
-      return result
+      if (!submitted) continue
+      return resultFromDefApi(submitted, relay, relayIndex)
     }
     for (let attempt = 0; attempt < 3; attempt++) {
       const form = new FormData()
@@ -255,12 +271,15 @@ export async function generateStudioPreview(
       const observation = diagnostics.begin('generation', attempt + 1, {
         url: relay.endpoint, model: relay.model, relay: relayIndex + 1, secret: relay.key,
       })
+      let deadline = signal
       let response: Response
       try {
+        deadline = (await startStudioSubmission(signal, lifecycle)).deadline
         response = await request(relay.endpoint, {
           method: 'POST', headers: { Authorization: `Bearer ${relay.key}`, Accept: 'application/json' },
           body: form, signal: deadline, redirect: 'error',
         })
+        deadline.throwIfAborted()
       } catch {
         observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout' : 'transport_error')
         throw new ApiError(502, 'studio_generation_uncertain')
@@ -285,18 +304,25 @@ export async function generateStudioPreview(
         throw new ApiError(422, 'studio_generation_rejected')
       }
       const record = await readBounded(response.body, Math.ceil(maxImageBytes * 4 / 3) + 65536, invalidCode)
-        .then(buffer => JSON.parse(new TextDecoder().decode(buffer)) as { data?: RelayImage[] })
+        .then(buffer => {
+          deadline.throwIfAborted()
+          return JSON.parse(new TextDecoder().decode(buffer)) as { data?: RelayImage[] }
+        })
         .catch(error => {
           observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout'
             : error instanceof SyntaxError ? 'invalid_json'
             : error instanceof ApiError && error.status === 413 ? 'response_too_large' : 'transport_error')
-          throw new ApiError(502, invalidCode)
+          throw new ApiError(502, deadline.aborted ? 'studio_generation_uncertain' : invalidCode)
         })
       const image = Array.isArray(record?.data) ? record.data[0] : undefined
       const bytes = await readRelayImage(image, relay, deadline, request, invalidCode, download)
+        .then(image => {
+          deadline.throwIfAborted()
+          return image
+        })
         .catch(() => {
           observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout' : 'result_unavailable')
-          throw new ApiError(502, invalidCode)
+          throw new ApiError(502, deadline.aborted ? 'studio_generation_uncertain' : invalidCode)
         })
       const result = validatedStudioImage(bytes, kind)
       if (!result) {

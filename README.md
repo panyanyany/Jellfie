@@ -15,4 +15,6 @@ Run `pnpm install --frozen-lockfile`, `pnpm build`, and `pnpm studio`, then visi
 For public hosting, set `STUDIO_ORIGIN` to your site origin, use real Turnstile keys, and rate-limit the creation API at your reverse proxy.
 For playground-only development, run `pnpm dev`. Creation uses the same-origin Node server above.
 
+The browser polls the creation task using short requests. The Node process runs the Redis-backed queue in the background. With a Redis memory limit, use `noeviction` to keep pending jobs and duplicate-submit records.
+
 Code is licensed under [MIT](LICENSE).
