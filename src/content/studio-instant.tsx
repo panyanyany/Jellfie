@@ -126,7 +126,9 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
           : response.status === 503 ? t.unavailable
           : failedMessage
         if (code === 'captcha_required' && !siteKey) setAvailabilityRetry(current => current + 1)
-        reportFailure(message)
+        const requestId = response.headers.get('X-Request-ID')
+        reportFailure(requestId && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(requestId)
+          ? `${message} ${t.requestReference(requestId)}` : message)
         return
       }
       const image = await response.blob()

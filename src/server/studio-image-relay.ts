@@ -1,3 +1,4 @@
+import { createStudioDiagnostics, readStudioJson } from './studio-diagnostics'
 import { site } from '#/config/site'
 import { isStudioGridSize, type StudioSubject } from '#/shared/studio-grid'
 import { sniffImageType } from './image-type'
@@ -188,13 +189,14 @@ export async function generateStudioPreview(
   photo: File, relays: readonly StudioRelay[], signal: AbortSignal,
   request: typeof fetch = (input, init) => fetch(input, init), kind: 'grid' | 'portrait' = 'grid', subject: StudioSubject = 'face',
   download?: StudioImageDownload,
+  diagnostics = createStudioDiagnostics(),
 ) {
   const invalidCode = kind === 'portrait' ? 'studio_invalid_portrait' : 'studio_invalid_grid'
   const prompts = subject === 'cat'
     ? { portrait: catPortraitPrompt, grid: catExpressionSheetPrompt }
     : { portrait: portraitPrompt, grid: expressionSheetPrompt }
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(95_000)])
-  for (const relay of relays) {
+  for (const [relayIndex, relay] of relays.entries()) {
     for (let attempt = 0; attempt < 3; attempt++) {
       const form = new FormData()
       form.set('model', relay.model)
@@ -207,37 +209,58 @@ export async function generateStudioPreview(
         form.set('response_format', 'url')
         form.set('output_format', 'webp')
       }
+      const observation = diagnostics.begin('generation', attempt + 1, {
+        url: relay.endpoint, model: relay.model, relay: relayIndex + 1,
+      })
       let response: Response
       try {
         response = await request(relay.endpoint, {
           method: 'POST', headers: { Authorization: `Bearer ${relay.key}`, Accept: 'application/json' },
           body: form, signal: deadline, redirect: 'error',
         })
-      } catch (error) {
-        // 日志只留故障类别，异常正文可能含中转 URL 和请求凭据。
-        const reason = error instanceof Error && ['AbortError', 'TimeoutError', 'TypeError'].includes(error.name)
-          ? error.name : 'request_failed'
-        console.warn('studio relay transport failed', reason)
+      } catch {
+        observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout' : 'transport_error')
         throw new ApiError(502, 'studio_generation_uncertain')
       }
+      observation.received(response)
       if (!response.ok) {
-        await response.body?.cancel()
-        if (response.status === 429) continue
+        const retry = response.status === 429
+        const failover = [401, 403, 404].includes(response.status)
+        if (retry || failover) {
+          // 这些状态只靠响应头决定下一步，诊断不会占用下一次提交的期限。
+          await response.body?.cancel()
+          observation.finish('http_error')
+          if (retry) continue
+          break
+        }
+        const errorBody = await readStudioJson(response, 16 * 1024, 500).catch(() => undefined)
+        observation.finish('http_error', { body: errorBody })
         if (response.status >= 500) throw new ApiError(502, 'studio_generation_uncertain')
-        if ([401, 403, 404].includes(response.status)) break
         throw new ApiError(422, 'studio_generation_rejected')
       }
       const record = await readBounded(response.body, Math.ceil(maxImageBytes * 4 / 3) + 65536, invalidCode)
         .then(buffer => JSON.parse(new TextDecoder().decode(buffer)) as { data?: RelayImage[] })
-        .catch(() => { throw new ApiError(502, invalidCode) })
+        .catch(error => {
+          observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout'
+            : error instanceof SyntaxError ? 'invalid_json'
+            : error instanceof ApiError && error.status === 413 ? 'response_too_large' : 'transport_error')
+          throw new ApiError(502, invalidCode)
+        })
       const image = Array.isArray(record?.data) ? record.data[0] : undefined
       const bytes = await readRelayImage(image, relay, deadline, request, invalidCode, download)
-        .catch(() => { throw new ApiError(502, invalidCode) })
+        .catch(() => {
+          observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout' : 'result_unavailable')
+          throw new ApiError(502, invalidCode)
+        })
       const type = sniffImageType(bytes), size = type && readStudioPhotoSize(bytes, type)
       const validSize = size && (kind === 'portrait'
         ? size[0] === size[1] && size[0] >= 1024 && size[0] <= 4096
         : isStudioGridSize(...size))
-      if (!type || !validSize || bytes.length > maxImageBytes) throw new ApiError(502, invalidCode)
+      if (!type || !validSize || bytes.length > maxImageBytes) {
+        observation.finish('invalid_result')
+        throw new ApiError(502, invalidCode)
+      }
+      observation.finish('ok')
       return new Blob([bytes], { type })
     }
   }

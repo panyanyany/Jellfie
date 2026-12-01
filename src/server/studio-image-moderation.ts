@@ -1,3 +1,4 @@
+import { createStudioDiagnostics, readStudioJson, StudioResponseTooLarge, type StudioDiagnostics } from './studio-diagnostics'
 import { ApiError, base64Encode, cleanSecret } from './util'
 
 const DEFAULT_API_BASE = 'https://openrouter.ai/api/v1'
@@ -174,6 +175,7 @@ async function requestModerationOnce(
   config: StudioModerationConfig,
   signal: AbortSignal,
   fetcher: typeof fetch,
+  observation: ReturnType<StudioDiagnostics['begin']>,
 ): Promise<StudioModerationVerdict> {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(config.timeoutMs)])
   const endpoint = `${config.baseUrl.replace(/\/$/, '')}/chat/completions`
@@ -202,18 +204,19 @@ async function requestModerationOnce(
       redirect: 'error',
     })
   } catch (error) {
+    observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout' : 'transport_error')
     if (signal.aborted) throw error
-    // 仅记录错误类别，绝不输出 API Key 或图片内容。
-    const reason = error instanceof Error ? error.name : 'request_failed'
-    console.warn('studio image moderation transport failed', reason)
     throw new RetryableModerationError()
   }
 
+  observation.received(response)
   let body: unknown
   try {
-    const text = await response.text()
-    body = text ? JSON.parse(text) : null
-  } catch {
+    body = await readStudioJson(response, 64 * 1024)
+  } catch (error) {
+    observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout'
+      : error instanceof StudioResponseTooLarge ? 'response_too_large'
+      : error instanceof SyntaxError ? 'invalid_json' : 'transport_error')
     if (response.status >= 500 || response.status === 429) throw new RetryableModerationError()
     throw new ApiError(503, 'moderation_unavailable')
   }
@@ -221,6 +224,7 @@ async function requestModerationOnce(
   const providerError = readProviderError(body)
   if (providerError) {
     if (isProviderContentRejection(providerError)) {
+      observation.finish('blocked', { moderation: { category: 'S5', intensity: 5 } })
       return {
         safe: false,
         category: 'S5',
@@ -228,21 +232,28 @@ async function requestModerationOnce(
         reason: `Provider content inspection: ${providerError.message}`.slice(0, MAX_REASON_LENGTH),
       }
     }
+    observation.finish('provider_error', { body })
     if (response.status >= 500 || response.status === 429 || providerError.message.toLowerCase().includes('timeout')) {
       throw new RetryableModerationError()
     }
-    console.warn('studio image moderation provider error', response.status, providerError.code ?? 'unknown')
     throw new ApiError(503, 'moderation_unavailable')
   }
 
   if (!response.ok) {
-    console.warn('studio image moderation HTTP error', response.status)
+    observation.finish('http_error', { body })
     if (response.status >= 500 || response.status === 429) throw new RetryableModerationError()
     throw new ApiError(503, 'moderation_unavailable')
   }
 
-  const content = readMessageContent(body)
-  return parseStudioModerationResponse(content)
+  try {
+    const verdict = parseStudioModerationResponse(readMessageContent(body))
+    if (verdict.safe) observation.finish('ok')
+    else observation.finish('blocked', { moderation: verdict })
+    return verdict
+  } catch (error) {
+    observation.finish('invalid_result')
+    throw error
+  }
 }
 
 class RetryableModerationError extends Error {}
@@ -275,6 +286,7 @@ export async function moderateStudioImage(
   signal: AbortSignal,
   fetcher: typeof fetch = (input, init) => fetch(input, init),
   retryDelayMs = RETRY_DELAY_MS,
+  diagnostics = createStudioDiagnostics(),
 ): Promise<StudioModerationVerdict> {
   const config = resolveStudioModerationConfig(env)
   if (!config) throw new ApiError(503, 'moderation_not_configured')
@@ -283,28 +295,25 @@ export async function moderateStudioImage(
   const mime = photo.type || 'image/jpeg'
   const dataUrl = `data:${mime};base64,${base64Encode(bytes)}`
 
-  let lastError: unknown
   for (let attempt = 0; attempt < 2; attempt++) {
     if (signal.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError')
     if (attempt > 0 && retryDelayMs > 0) {
       await waitRetryDelay(retryDelayMs, signal)
     }
     try {
-      const verdict = await requestModerationOnce(dataUrl, config, signal, fetcher)
+      const verdict = await requestModerationOnce(dataUrl, config, signal, fetcher,
+        diagnostics.begin('moderation', attempt + 1, { url: config.baseUrl, model: config.model }))
       if (!verdict.safe) {
-        console.warn('studio image moderation blocked', verdict.category, verdict.intensity, verdict.reason)
         throw new ApiError(422, verdict.category === 'S6' ? 'studio_moderation_political' : 'studio_moderation_unsafe')
       }
       return verdict
     } catch (error) {
       if (error instanceof RetryableModerationError) {
-        lastError = error
         if (signal.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError')
         continue
       }
       throw error
     }
   }
-  console.warn('studio image moderation unavailable after retry', lastError instanceof Error ? lastError.name : 'unknown')
   throw new ApiError(503, 'moderation_unavailable')
 }

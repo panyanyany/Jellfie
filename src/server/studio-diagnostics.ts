@@ -1,0 +1,150 @@
+import type { Context } from 'hono'
+import { ApiError } from './util'
+
+export const studioRequestIdHeader = 'X-Request-ID'
+
+type Stage = 'moderation' | 'generation' | 'turnstile'
+type Outcome = 'ok' | 'blocked' | 'cancelled' | 'http_error' | 'provider_error' | 'timeout'
+  | 'transport_error' | 'invalid_json' | 'response_too_large' | 'invalid_result' | 'result_unavailable' | 'verification_failed'
+
+const providerCodes = new Set([
+  'invalid_request_error', 'unsupported_parameter', 'unsupported_value', 'invalid_parameter',
+  'model_not_found', 'model_not_supported', 'invalid_model', 'invalid_image', 'invalid_image_url',
+  'invalid_api_key', 'authentication_error', 'permission_denied', 'rate_limit_exceeded',
+  'insufficient_quota', 'content_policy_violation', 'server_error', 'upstream_error',
+])
+const providerParams = new Set([
+  'model', 'image', 'image_url', 'input', 'messages', 'temperature', 'max_tokens', 'reasoning',
+  'include_reasoning', 'response_format', 'output_format', 'quality', 'size', 'n',
+])
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+}
+
+/** 只认可已知枚举与字段路径，错误正文及自由文本不会进入日志。 */
+function providerFields(body: unknown) {
+  const root = record(body)
+  const nested = record(root?.error) ?? record(root?.detail)
+  const error = nested ?? (root && ('code' in root || 'type' in root || 'message' in root) ? root : undefined)
+  const code = [error?.code, error?.type].find(value =>
+    (typeof value === 'string' && providerCodes.has(value)) || (typeof value === 'number' && Number.isInteger(value) && value >= 400 && value <= 599))
+  const rawParam = typeof error?.param === 'string' ? error.param : ''
+  const field = /^[a-z_]+(?=(?:\[\d{1,4}\]|\.(?:content|image_url|url|type))*$)/.exec(rawParam)?.[0]
+  const param = field && providerParams.has(field) ? field : undefined
+  return {
+    error_shape: error ? (error === root ? 'flat' : 'error_object') : body != null ? 'unrecognized' : 'empty_or_non_json',
+    ...(code ? { provider_code: code } : {}),
+    ...(param ? { provider_param: param } : {}),
+  }
+}
+
+function responseType(response: Response) {
+  const mime = response.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase()
+  if (mime === 'application/json' || mime?.endsWith('+json')) return 'json'
+  if (mime === 'text/html') return 'html'
+  if (mime === 'text/plain') return 'text'
+  return mime ? 'other' : 'missing'
+}
+
+function upstreamRequestId(response: Response) {
+  return ['x-request-id', 'request-id', 'x-openai-request-id'].map(name => response.headers.get(name))
+    .find(id => id && /^(?:(?:req[_-]|request[_-]|gen-)[a-z0-9_-]{1,80}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.test(id))
+    ?? undefined
+}
+
+/** 共享调用观测边界。适配器报告结果，调用方保留重试与业务决策。 */
+export function createStudioDiagnostics(requestId: string = crypto.randomUUID()) {
+  return {
+    begin(stage: Stage, attempt: number, endpoint?: { url: string; model?: string; relay?: number }) {
+      const start = performance.now()
+      let response: Response | undefined
+      return {
+        received(value: Response) { response = value },
+        finish(outcome: Outcome, details?: { body?: unknown; moderation?: { category: string; intensity: number }; verificationCodes?: readonly string[] }) {
+          const model = endpoint?.model
+          const safeModel = model && /^[\w./:-]{1,128}$/.test(model) && !/^(?:sk|key|token|bearer)[_-]/i.test(model)
+            ? model : undefined
+          const event = {
+            event: 'studio.upstream.attempt',
+            request_id: requestId,
+            stage,
+            attempt,
+            outcome,
+            duration_ms: Math.round(performance.now() - start),
+            ...(endpoint ? { 'server.address': new URL(endpoint.url).hostname, model: safeModel, relay: endpoint.relay } : {}),
+            ...(response ? { 'http.response.status_code': response.status, response_type: responseType(response), upstream_request_id: upstreamRequestId(response) } : {}),
+            ...(response && (outcome === 'invalid_json' || details && 'body' in details) ? providerFields(details?.body) : {}),
+            ...(details?.verificationCodes?.length ? { verification_codes: details.verificationCodes } : {}),
+            ...(details?.moderation ? { category: details.moderation.category, intensity: details.moderation.intensity } : {}),
+          }
+          const line = JSON.stringify(event)
+          if (outcome === 'ok' || outcome === 'blocked' || outcome === 'cancelled' || outcome === 'verification_failed') console.info(line)
+          else console.warn(line)
+        },
+      }
+    },
+  }
+}
+
+export type StudioDiagnostics = ReturnType<typeof createStudioDiagnostics>
+
+/** 签发请求 ID。失败出口留一条可关联的结果，继续使用现有 HTTP 错误处理。 */
+export async function withStudioRequest(context: Context, run: (diagnostics: StudioDiagnostics) => Promise<Response>) {
+  const requestId = crypto.randomUUID()
+  context.header(studioRequestIdHeader, requestId)
+  context.header('Access-Control-Expose-Headers', studioRequestIdHeader, { append: true })
+  const start = performance.now()
+  try {
+    return await run(createStudioDiagnostics(requestId))
+  } catch (error) {
+    if (!context.req.raw.signal.aborted) {
+      const status = error instanceof ApiError ? error.status : 500
+      const code = error instanceof ApiError ? error.code : 'internal_error'
+      const line = JSON.stringify({
+        event: 'studio.request.failed', request_id: requestId, code,
+        'http.response.status_code': status, duration_ms: Math.round(performance.now() - start),
+      })
+      if (status >= 500) console.warn(line)
+      else console.info(line)
+    }
+    throw error
+  }
+}
+
+/** 把响应超限与 JSON 格式错误分开，便于排查上游协议。 */
+export class StudioResponseTooLarge extends Error {}
+
+/** 有界读取上游 JSON。调用方可为仅用于诊断的读取再设置更短的等待时间。 */
+export async function readStudioJson(response: Response, maxBytes: number, waitMs?: number): Promise<unknown> {
+  const reader = response.body?.getReader()
+  if (!reader) return null
+  let timedOut = false
+  const cancel = () => { void reader.cancel().catch(() => undefined) }
+  const timer = waitMs === undefined ? undefined : setTimeout(() => {
+    timedOut = true
+    cancel()
+  }, waitMs)
+  try {
+    let size = 0
+    let text = ''
+    const decoder = new TextDecoder()
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (timedOut) throw new DOMException('Upstream response body timed out', 'TimeoutError')
+      if (done) {
+        text += decoder.decode()
+        return text ? JSON.parse(text) as unknown : null
+      }
+      size += value.byteLength
+      if (size > maxBytes) {
+        cancel()
+        throw new StudioResponseTooLarge()
+      }
+      text += decoder.decode(value, { stream: true })
+    }
+  } finally {
+    clearTimeout(timer)
+    reader.releaseLock()
+  }
+}
