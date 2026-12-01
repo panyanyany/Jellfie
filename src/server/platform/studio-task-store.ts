@@ -101,7 +101,7 @@ if not values[3] then
   redis.call('ZREM', KEYS[1], next[1])
   return {'skip'}
 end
-if stage == 'queued' then
+if stage == 'queued' and values[1] == 'portrait' then
   stage = 'moderating'
   redis.call('HSET', job, 'status', stage)
 end
@@ -218,7 +218,7 @@ export function createStudioTaskStore(redis: ApiRedis | (() => ApiRedis), origin
       if (!taskId) return null
       if (taskId === 'skip') return 'skip'
       const stage = asText(result[1]), kind = asText(result[2]), subject = asText(result[3]), image = result[4]
-      if ((stage !== 'moderating' && stage !== 'generating') || (kind !== 'portrait' && kind !== 'grid') ||
+      if ((stage !== 'queued' && stage !== 'moderating' && stage !== 'generating') || (kind !== 'portrait' && kind !== 'grid') ||
         (subject !== 'face' && subject !== 'cat') || !Buffer.isBuffer(image)) throw new Error('Invalid Studio queued task')
       const encoded = asText(result[8])
       return {

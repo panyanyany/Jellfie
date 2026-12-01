@@ -38,7 +38,10 @@ export function createStudioTaskRunner(store: StudioTaskStore, portraits: Studio
       if (mayHaveSubmitted && !task.checkpoint) throw new ApiError(502, 'studio_generation_uncertain')
       const suffix = task.mime === 'image/jpeg' ? 'jpg' : task.mime.split('/')[1]
       const file = new File([new Uint8Array(task.image)], 'portrait.' + suffix, { type: task.mime })
-      if (!mayHaveSubmitted) await moderateStudioImage(file, env, signal.signal, undefined, undefined, diagnostics)
+      // 只有提取头部接收用户上传。四格输入来自入队时认领的 Redis 成品。
+      if (!mayHaveSubmitted && task.kind === 'portrait') {
+        await moderateStudioImage(file, env, signal.signal, undefined, undefined, diagnostics)
+      }
 
       const image = await generateStudioPreview(file, relays, signal.signal, undefined, task.kind, task.subject,
         downloadStudioPublicImage, diagnostics, {
