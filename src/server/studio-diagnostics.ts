@@ -69,6 +69,10 @@ function upstreamRequestId(response: Response) {
 /** 共享调用观测边界。适配器报告结果，调用方保留重试与业务决策。 */
 export function createStudioDiagnostics(requestId: string = crypto.randomUUID()) {
   return {
+    /** 认领清理失败单独关联请求，不记录 UUID 或 Redis 错误正文。 */
+    portraitReleaseFailed() {
+      console.warn(JSON.stringify({ event: 'studio.portrait.release_failed', request_id: requestId }))
+    },
     begin(stage: Stage, attempt: number, endpoint?: { url: string; model?: string; relay?: number; secret?: string }) {
       const start = performance.now()
       let response: Response | undefined

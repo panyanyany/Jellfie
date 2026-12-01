@@ -107,6 +107,8 @@ describe('即时四格创作中转', () => {
   it('拒绝不明受理、用户拒绝和非四格结果，不盲目重发', async () => {
     const cases = [
       [new Response(null, { status: 504 }), 'studio_generation_uncertain'],
+      [new Response(null, { status: 408 }), 'studio_generation_uncertain'],
+      [new Response(null, { status: 499 }), 'studio_generation_uncertain'],
       [new Response(null, { status: 400 }), 'studio_generation_rejected'],
       [Response.json({ data: [{ url: 'https://untrusted.example/image' }] }), 'studio_invalid_grid'],
     ] as const

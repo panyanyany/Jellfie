@@ -278,7 +278,10 @@ export async function generateStudioPreview(
         }
         const body = await readStudioJson(response, 16 * 1024, 500, observation.bodyText).catch(() => undefined)
         observation.finish('http_error', { body })
-        if (response.status >= 500) throw new ApiError(502, 'studio_generation_uncertain')
+        // 端到端超时或代理断开无法证明供应商未接单，不能释放头像用于再次付费。
+        if (response.status >= 500 || response.status === 408 || response.status === 499) {
+          throw new ApiError(502, 'studio_generation_uncertain')
+        }
         throw new ApiError(422, 'studio_generation_rejected')
       }
       const record = await readBounded(response.body, Math.ceil(maxImageBytes * 4 / 3) + 65536, invalidCode)

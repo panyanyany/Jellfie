@@ -7,13 +7,14 @@ import { useLocale } from '#/lib/i18n'
 import { publicApiRequest } from '#/lib/public-configuration'
 import { STUDIO_TURNSTILE_ACTION } from '#/lib/studio-api'
 import type { StudioSubject } from '#/shared/studio-grid'
+import { isStudioPortraitId, studioPortraitGridRequest, studioPortraitIdHeader } from '#/shared/studio-portrait-id'
 import { JellfieStage } from './jellfie-stage'
 import type { PortraitLandmark } from './jellfie-studio-portrait'
 import { studioCopy } from './studio-copy'
 
-type Draft = { blob: Blob; url: string }
+type Draft = { url: string; blob: Blob; portraitId?: never } | { url: string; blob?: never; portraitId: string }
 type Preview = { url: string; landmarks: PortraitLandmark[] }
-type Availability = { available: boolean; sample: boolean; turnstileSiteKey?: string | null }
+type Availability = { available: boolean; sample: boolean; turnstileSiteKey?: string | null; portraitHandoff?: boolean }
 
 /** 本页在内存准备贴图，交给现有果冻舞台；离开即释放所有成品地址。 */
 export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; hydrated: boolean }) {
@@ -25,13 +26,16 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [gridFailed, setGridFailed] = useState(false)
+  const [gridClosed, setGridClosed] = useState(false)
+  const [retryGridImage, setRetryGridImage] = useState<Blob | null>(null)
+  const [retakeVerification, setRetakeVerification] = useState(false)
   const [sheet, setSheet] = useState<string | null>(null)
   const [thumbnail, setThumbnail] = useState<string | null>(null)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [token, setToken] = useState<string | null>(null)
   const [resetKey, setResetKey] = useState(0)
   const [verificationError, setVerificationError] = useState(false)
-  const [availabilityFailed, setAvailabilityFailed] = useState(false)
+  const [availabilityError, setAvailabilityError] = useState<string | null>(null)
   const [availabilityRetry, setAvailabilityRetry] = useState(0)
   const active = useRef<AbortController | null>(null)
   const siteKey = availability?.turnstileSiteKey ?? null
@@ -50,10 +54,10 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
       .then(info => {
         if (loading.signal.aborted) return
         setAvailability(info)
-        setAvailabilityFailed(false)
+        setAvailabilityError(null)
       })
-      .catch(() => {
-        if (!loading.signal.aborted) setAvailabilityFailed(true)
+      .catch(failure => {
+        if (!loading.signal.aborted) setAvailabilityError(errorCode(failure))
       })
     return () => loading.abort()
   }, [availabilityRetry])
@@ -68,9 +72,11 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url) }, [preview])
 
   /** 审核通过才用刚刚展示的头像生成四格，重做头像始终使用原始照片。 */
-  async function generate(kind: 'portrait' | 'grid') {
+  async function generate(kind: 'portrait' | 'grid', localGrid?: Blob) {
     const input = kind === 'portrait' ? file : draft?.blob
-    if (!input || active.current) return
+    const portraitId = kind === 'grid' ? draft?.portraitId : undefined
+    const verify = requiresCaptcha && !portraitId
+    if (active.current || (!localGrid && ((!input && !portraitId) || (kind === 'grid' && gridClosed)))) return
     const controller = new AbortController()
     const failedMessage = kind === 'grid' ? t.instantGridFailed : cat ? t.catDraftFailed : t.instantFailed
     /** 忽略切换模式后才收到的旧回应，并区分确认图失败和四格失败。 */
@@ -81,11 +87,11 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
     }
 
     setError(null)
-    if (requiresCaptcha && !token) {
+    if (!localGrid && verify && !token) {
       reportFailure(t.captchaRequired)
       return
     }
-    if (input.size > site.upload.maxBytes || !(site.upload.contentTypes as readonly string[]).includes(input.type)) {
+    if (input && (input.size > site.upload.maxBytes || !(site.upload.contentTypes as readonly string[]).includes(input.type))) {
       reportFailure(t.formats(site.upload.maxBytes / (1024 * 1024)))
       return
     }
@@ -94,7 +100,25 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
     let preparing = false
     let submitted = false
     let locatingCat = cat && kind === 'portrait'
+    /** 复用已收到的四格重做贴图，无需向服务端再次提交。 */
+    async function prepareGrid(image: Blob) {
+      preparing = true
+      setPending('prepare')
+      const { prepareStudioPortrait } = await import('./jellfie-studio-portrait')
+      if (controller.signal.aborted) return
+      const { atlas, landmarks } = await prepareStudioPortrait(image, subject, controller.signal)
+      if (!controller.signal.aborted) {
+        if (preview) setSheet(URL.createObjectURL(image))
+        setPreview({ url: URL.createObjectURL(atlas), landmarks })
+        setRetryGridImage(null)
+        setGridFailed(false)
+      }
+    }
     try {
+      if (localGrid) {
+        await prepareGrid(localGrid)
+        return
+      }
       if (locatingCat && file) {
         const { canLocateStudioCat } = await import('./jellfie-studio-portrait')
         if (controller.signal.aborted) return
@@ -106,22 +130,40 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
         }
         locatingCat = false
       }
-      const form = new FormData()
-      form.set('file', input)
-      if (token) form.set('turnstileToken', token)
+      let path = `/api/portrait-preview?kind=${kind}${cat ? '&subject=cat' : ''}`
+      let body: BodyInit, headers: HeadersInit | undefined
+      if (portraitId) {
+        const request = studioPortraitGridRequest(portraitId)
+        path = request.path
+        body = request.body
+        headers = request.headers
+      } else {
+        const form = new FormData()
+        if (!input) return
+        form.set('file', input)
+        if (token) form.set('turnstileToken', token)
+        body = form
+      }
       submitted = true
-      const { url } = publicApiRequest(`/api/portrait-preview?kind=${kind}${cat ? '&subject=cat' : ''}`)
-      const response = await fetch(url, { method: 'POST', body: form, signal: controller.signal })
+      const { url } = publicApiRequest(path)
+      const response = await fetch(url, { method: 'POST', body, headers, signal: controller.signal })
       if (!response.ok) {
         const result: unknown = await response.json().catch(() => null)
         const code = result && typeof result === 'object' && 'error' in result ? result.error : null
-        const message = code === 'studio_moderation_political' ? t.moderationPolitical
+        if (portraitId && (code === 'studio_portrait_expired' || code === 'studio_portrait_used'
+          || code === 'studio_generation_uncertain' || code === 'studio_invalid_grid')) setGridClosed(true)
+        const message = code === 'studio_portrait_expired' ? t.draftExpired
+          : code === 'studio_portrait_used' ? t.gridAlreadySubmitted
+          : code === 'studio_portrait_store_unavailable' ? t.draftStorageUnavailable
+          : code === 'studio_portrait_store_misconfigured' ? t.draftStorageMisconfigured
+          : code === 'studio_invalid_grid' && portraitId ? t.handoffGridUnavailable
+          : code === 'studio_moderation_political' ? t.moderationPolitical
           : code === 'studio_moderation_unsafe' ? t.moderationUnsafe
           : code === 'moderation_unavailable' || code === 'moderation_not_configured' ? t.moderationUnavailable
           : code === 'captcha_required' ? t.captchaRequired
           : code === 'captcha_failed' ? t.captchaFailed
           : code === 'captcha_unavailable' || code === 'captcha_not_configured' ? t.captchaUnavailable
-          : code === 'studio_generation_uncertain' ? t.instantUncertain
+          : code === 'studio_generation_uncertain' ? (portraitId ? t.handoffGridUncertain : t.instantUncertain)
           : code === 'studio_generation_image_too_large' ? t.generationImageTooLarge
           : response.status === 429 ? t.instantLimit
           : response.status === 503 ? t.unavailable
@@ -132,6 +174,7 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
           ? `${message} ${t.requestReference(requestId)}` : message)
         return
       }
+      if (portraitId && !controller.signal.aborted) setGridClosed(true)
       const image = await response.blob()
       if (controller.signal.aborted) return
       if (!image.size || !(site.upload.contentTypes as readonly string[]).includes(image.type)) {
@@ -139,24 +182,25 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
         return
       }
       if (kind === 'portrait') {
-        setDraft({ blob: image, url: URL.createObjectURL(image) })
+        const issuedId = response.headers.get(studioPortraitIdHeader)
+        if (availability?.portraitHandoff && !isStudioPortraitId(issuedId)) {
+          reportFailure(failedMessage)
+          return
+        }
+        const url = URL.createObjectURL(image)
+        setDraft(isStudioPortraitId(issuedId) ? { url, portraitId: issuedId } : { url, blob: image })
         setGridFailed(false)
+        setGridClosed(false)
+        setRetryGridImage(null)
+        setRetakeVerification(false)
         setSheet(null)
         setPreview(null)
         return
       }
       // 首次可查看原始四格。重做期间保留此前已成功的四格和成品。
       if (!preview) setSheet(URL.createObjectURL(image))
-      preparing = true
-      setPending('prepare')
-      const { prepareStudioPortrait } = await import('./jellfie-studio-portrait')
-      if (controller.signal.aborted) return
-      const { atlas, landmarks } = await prepareStudioPortrait(image, subject, controller.signal)
-      if (!controller.signal.aborted) {
-        if (preview) setSheet(URL.createObjectURL(image))
-        setPreview({ url: URL.createObjectURL(atlas), landmarks })
-        setGridFailed(false)
-      }
+      if (portraitId) setRetryGridImage(image)
+      await prepareGrid(image)
     } catch (failure) {
       if (!controller.signal.aborted) {
         console.error('studio preview failed', errorCode(failure), failure)
@@ -166,7 +210,7 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
       active.current = null
       if (!controller.signal.aborted) {
         setPending(null)
-        if (submitted && requiresCaptcha) refreshVerification()
+        if (submitted && verify) refreshVerification()
       }
     }
   }
@@ -176,6 +220,9 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
     setFile(selected)
     setDraft(null)
     setGridFailed(false)
+    setGridClosed(false)
+    setRetryGridImage(null)
+    setRetakeVerification(false)
     setSheet(null)
     setPreview(null)
     setError(null)
@@ -185,6 +232,15 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
   function submitPortrait(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!draft) void generate('portrait')
+  }
+
+  /** 审看时先不加载验证码。主动重做头部才继续验证。 */
+  function retakePortrait() {
+    if (draft?.portraitId && blockedByCaptcha && !retakeVerification) {
+      setRetakeVerification(true)
+      return
+    }
+    void generate('portrait')
   }
 
   const status = pending === 'portrait' ? t.generatingDraft
@@ -208,12 +264,13 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
         </div>
       )}
     </div>
-  ) : !availability && availabilityFailed ? (
+  ) : !availability && availabilityError ? (
     <div className="jf-studio-captcha">
       <div className="jf-studio-captcha-error">
-        <p role="alert">{t.captchaUnavailable}</p>
+        <p role="alert">{availabilityError === 'studio_portrait_store_misconfigured' ? t.draftStorageMisconfigured
+          : availabilityError === 'studio_portrait_store_unavailable' ? t.draftStorageUnavailable : t.captchaUnavailable}</p>
         <button type="button" className="jf-studio-redo" onClick={() => setAvailabilityRetry(current => current + 1)} disabled={pending !== null}>
-          {t.retryVerification}
+          {availabilityError.startsWith('studio_portrait_store_') ? t.tryAgain : t.retryVerification}
         </button>
       </div>
     </div>
@@ -236,9 +293,10 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
             if (selected) selectPhoto(selected)
           }} />
         {cat && <p id="studio-cat-guide" className="jf-studio-note">{t.catPhotoGuide}</p>}
-        <p className="jf-studio-note">{availability?.sample ? t.instantSample : t.instantNotice}</p>
+        <p className="jf-studio-note">{availability?.sample ? t.instantSample : availability?.portraitHandoff ? t.handoffNotice : t.instantNotice}</p>
         {!draft && captchaWidget}
-        {!draft && <button type="submit" className="jf-studio-submit" disabled={!file || pending !== null || blockedByCaptcha}>
+        {availability?.available === false && <p role="alert">{t.unavailable}</p>}
+        {!draft && <button type="submit" className="jf-studio-submit" disabled={!file || !availability?.available || pending !== null || blockedByCaptcha}>
           <span>{pending === 'portrait' ? t.generatingDraft : t.generateDraft}</span><ArrowUpRight size={19} aria-hidden />
         </button>}
       </form>
@@ -246,13 +304,17 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
         <h2 id="studio-draft-title">{t.reviewDraft}</h2>
         <div className="jf-studio-sheet-image"><img src={draft.url} alt={t.draftAlt} /></div>
         <p className="jf-studio-note">{t.draftHelp}</p>
-        {captchaWidget}
+        {(!draft.portraitId || retakeVerification) && captchaWidget}
         <div className="jf-studio-review-actions">
-          <button type="button" className="jf-studio-redo" onClick={() => void generate('portrait')} disabled={pending !== null || blockedByCaptcha}>
+          <button type="button" className="jf-studio-redo" onClick={retakePortrait}
+            disabled={pending !== null || (blockedByCaptcha && (!draft.portraitId || retakeVerification))}>
             <RotateCcw size={16} aria-hidden />{pending === 'portrait' ? t.generatingDraft : t.regenerateDraft}
           </button>
-          <button type="button" className="jf-studio-submit" onClick={() => void generate('grid')} disabled={pending !== null || blockedByCaptcha}>
-            <span>{pending === 'grid' || pending === 'prepare' ? status : gridFailed ? t.retryGrid : t.approveDraft}</span><ArrowUpRight size={19} aria-hidden />
+          <button type="button" className="jf-studio-submit" onClick={() => void generate('grid', retryGridImage ?? undefined)}
+            disabled={pending !== null || (gridClosed && !retryGridImage) || (!draft.portraitId && blockedByCaptcha)}>
+            <span>{pending === 'grid' || pending === 'prepare' ? status
+              : retryGridImage ? t.retryPreparation : gridClosed && preview ? t.gridCreated
+                : gridFailed && !gridClosed ? t.retryGrid : t.approveDraft}</span><ArrowUpRight size={19} aria-hidden />
           </button>
         </div>
       </section>}
