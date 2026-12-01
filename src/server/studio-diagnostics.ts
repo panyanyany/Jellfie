@@ -22,7 +22,20 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
-/** 只认可已知枚举与字段路径，错误正文及自由文本不会进入日志。 */
+/** 截取 400 响应的原文开头。先遮盖敏感值，以免在截断处留下凭据片段。 */
+function safeErrorExcerpt(text: string, secret?: string) {
+  const prefix = text.slice(0, 2_048)
+  const redacted = (secret ? prefix.replaceAll(secret, '[REDACTED]') : prefix)
+    .replace(/\b(?:Bearer|Basic)\s+(?:\[REDACTED\]|[\w.+/=-]+)/gi, '[REDACTED]')
+    .replace(/("?(?:api[-_]?key|authorization|password|secret|access[-_]?token|token|x-api-key|b64_json|prompt)"?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"?|'[^']*'?|[^,\s}<]+)/gi, '$1[REDACTED]')
+    .replace(/\b(?:sk[-_]|gh[pousr]_|github_pat_)[\w-]+/gi, '[REDACTED]')
+    .replace(/data:[^\s"',<>]+/gi, '[REDACTED]')
+    .replace(/(https?:\/\/[^\s"'<>?#]+)[?#][^\s"'<>]*/gi, '$1?[REDACTED]')
+    .replace(/[A-Za-z0-9+/_=-]{48,}/g, '[REDACTED]')
+  return Array.from(redacted.slice(0, 400)).slice(0, 200).join('')
+}
+
+/** 结构字段单独提取，只认可已知枚举和字段路径。 */
 function providerFields(body: unknown) {
   const root = record(body)
   const nested = record(root?.error) ?? record(root?.detail)
@@ -56,11 +69,15 @@ function upstreamRequestId(response: Response) {
 /** 共享调用观测边界。适配器报告结果，调用方保留重试与业务决策。 */
 export function createStudioDiagnostics(requestId: string = crypto.randomUUID()) {
   return {
-    begin(stage: Stage, attempt: number, endpoint?: { url: string; model?: string; relay?: number }) {
+    begin(stage: Stage, attempt: number, endpoint?: { url: string; model?: string; relay?: number; secret?: string }) {
       const start = performance.now()
       let response: Response | undefined
+      let excerpt: string | undefined
       return {
         received(value: Response) { response = value },
+        bodyText(text: string) {
+          if (response?.status === 400) excerpt = safeErrorExcerpt(text, endpoint?.secret)
+        },
         finish(outcome: Outcome, details?: { body?: unknown; moderation?: { category: string; intensity: number }; verificationCodes?: readonly string[] }) {
           const model = endpoint?.model
           const safeModel = model && /^[\w./:-]{1,128}$/.test(model) && !/^(?:sk|key|token|bearer)[_-]/i.test(model)
@@ -75,6 +92,7 @@ export function createStudioDiagnostics(requestId: string = crypto.randomUUID())
             ...(endpoint ? { 'server.address': new URL(endpoint.url).hostname, model: safeModel, relay: endpoint.relay } : {}),
             ...(response ? { 'http.response.status_code': response.status, response_type: responseType(response), upstream_request_id: upstreamRequestId(response) } : {}),
             ...(response && (outcome === 'invalid_json' || details && 'body' in details) ? providerFields(details?.body) : {}),
+            ...(excerpt ? { provider_body_excerpt: excerpt } : {}),
             ...(details?.verificationCodes?.length ? { verification_codes: details.verificationCodes } : {}),
             ...(details?.moderation ? { category: details.moderation.category, intensity: details.moderation.intensity } : {}),
           }
@@ -116,7 +134,7 @@ export async function withStudioRequest(context: Context, run: (diagnostics: Stu
 export class StudioResponseTooLarge extends Error {}
 
 /** 有界读取上游 JSON。调用方可为仅用于诊断的读取再设置更短的等待时间。 */
-export async function readStudioJson(response: Response, maxBytes: number, waitMs?: number): Promise<unknown> {
+export async function readStudioJson(response: Response, maxBytes: number, waitMs?: number, onBodyText?: (text: string) => void): Promise<unknown> {
   const reader = response.body?.getReader()
   if (!reader) return null
   let timedOut = false
@@ -131,13 +149,18 @@ export async function readStudioJson(response: Response, maxBytes: number, waitM
     const decoder = new TextDecoder()
     for (;;) {
       const { done, value } = await reader.read()
-      if (timedOut) throw new DOMException('Upstream response body timed out', 'TimeoutError')
+      if (timedOut) {
+        onBodyText?.(text)
+        throw new DOMException('Upstream response body timed out', 'TimeoutError')
+      }
       if (done) {
         text += decoder.decode()
+        onBodyText?.(text)
         return text ? JSON.parse(text) as unknown : null
       }
       size += value.byteLength
       if (size > maxBytes) {
+        onBodyText?.(text + decoder.decode(value.subarray(0, 2_048)))
         cancel()
         throw new StudioResponseTooLarge()
       }

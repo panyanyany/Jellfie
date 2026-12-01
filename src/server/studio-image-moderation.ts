@@ -212,7 +212,7 @@ async function requestModerationOnce(
   observation.received(response)
   let body: unknown
   try {
-    body = await readStudioJson(response, 64 * 1024)
+    body = await readStudioJson(response, 64 * 1024, undefined, observation.bodyText)
   } catch (error) {
     observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout'
       : error instanceof StudioResponseTooLarge ? 'response_too_large'
@@ -302,7 +302,7 @@ export async function moderateStudioImage(
     }
     try {
       const verdict = await requestModerationOnce(dataUrl, config, signal, fetcher,
-        diagnostics.begin('moderation', attempt + 1, { url: config.baseUrl, model: config.model }))
+        diagnostics.begin('moderation', attempt + 1, { url: config.baseUrl, model: config.model, secret: config.apiKey }))
       if (!verdict.safe) {
         throw new ApiError(422, verdict.category === 'S6' ? 'studio_moderation_political' : 'studio_moderation_unsafe')
       }

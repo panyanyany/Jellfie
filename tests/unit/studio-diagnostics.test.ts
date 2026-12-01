@@ -23,7 +23,7 @@ it('审核重试与生图拒绝共享响应请求 ID，日志只使用允许的�
       safe: true, category: 'None', intensity: 1, reason: 'private model output', visible: true, refusal: false,
     }) } }] }))
   const generation = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({
-    error: { code: 'unsupported_parameter', param: 'quality', message: 'private-api-key private-photo' },
+    error: { code: 'unsupported_parameter', param: 'quality', message: 'Unsupported parameter: quality. private-api-key data:image/jpeg;base64,cHJpdmF0ZS1waG90bw==' },
   }, { status: 400, headers: { 'x-request-id': 'invalid secret value', 'request-id': 'req_test' } }))
   const app = new Hono()
   app.onError((error, c) => error instanceof ApiError ? c.json({ error: error.code }, 422) : c.json({ error: 'unexpected' }, 500))
@@ -46,15 +46,15 @@ it('审核重试与生图拒绝共享响应请求 ID，日志只使用允许的�
   expect(events).toEqual(expect.arrayContaining([
     expect.objectContaining({ stage: 'moderation', attempt: 1, outcome: 'invalid_json', 'http.response.status_code': 503 }),
     expect.objectContaining({ stage: 'moderation', attempt: 2, outcome: 'ok' }),
-    expect.objectContaining({ stage: 'generation', provider_code: 'unsupported_parameter', provider_param: 'quality', upstream_request_id: 'req_test', 'server.address': 'relay.example' }),
+    expect.objectContaining({ stage: 'generation', provider_code: 'unsupported_parameter', provider_param: 'quality', provider_body_excerpt: expect.stringContaining('Unsupported parameter: quality.'), upstream_request_id: 'req_test', 'server.address': 'relay.example' }),
     expect.objectContaining({ event: 'studio.request.failed', code: 'studio_generation_rejected' }),
   ]))
   expect(lines.join('\n')).not.toContain('private')
 })
 
-it('审核 400 未知结构可定位，且不重试或记录返回正文', async () => {
+it('审核 400 未知结构照样摘录，且不重试', async () => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const upstream = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(['private detail'], { status: 400 }))
+  const upstream = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(['unknown gateway detail'], { status: 400 }))
   await expect(moderateStudioImage(photo, env, AbortSignal.timeout(1000), upstream, 0)).rejects.toMatchObject({
     status: 503, code: 'moderation_unavailable',
   })
@@ -65,7 +65,7 @@ it('审核 400 未知结构可定位，且不重试或记录返回正文', async
     stage: 'moderation', 'http.response.status_code': 400, outcome: 'http_error', error_shape: 'unrecognized',
     response_type: 'json',
   })
-  expect(line).not.toContain('private')
+  expect(JSON.parse(line).provider_body_excerpt).toBe('["unknown gateway detail"]')
 })
 
 it('生图重试和换中转时取消响应体，诊断不读取慢正文', async () => {
@@ -119,4 +119,22 @@ it('本地缺少验证码时无上游记录，Siteverify 拒绝只记录已知�
   expect(line).not.toContain('private-turnstile-secret')
   expect(warn).not.toHaveBeenCalled()
   expect(error).not.toHaveBeenCalled()
+})
+
+it('非 JSON 400 原样截取前 200 字符并遮盖密钥', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const send = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('New gateway format: Bearer private-api-key ' + '故'.repeat(400), { status: 400 }))
+  await expect(moderateStudioImage(photo, env, AbortSignal.timeout(1000), send, 0))
+    .rejects.toMatchObject({ status: 503, code: 'moderation_unavailable' })
+  const line = String(warn.mock.calls[0]?.[0])
+  expect(JSON.parse(line)).toMatchObject({ provider_body_excerpt: 'New gateway format: [REDACTED] ' + '故'.repeat(169) })
+  expect(line).not.toContain('private-api-key')
+})
+
+it('遮盖纯文本 Authorization 字段中与本地配置不同的凭据', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const send = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('Rejected. Authorization: Bearer vendor-value', { status: 400 }))
+  await expect(moderateStudioImage(photo, env, AbortSignal.timeout(1000), send, 0))
+    .rejects.toMatchObject({ code: 'moderation_unavailable' })
+  expect(String(warn.mock.calls[0]?.[0])).not.toContain('vendor-value')
 })

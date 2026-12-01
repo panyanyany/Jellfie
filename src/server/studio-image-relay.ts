@@ -210,7 +210,7 @@ export async function generateStudioPreview(
         form.set('output_format', 'webp')
       }
       const observation = diagnostics.begin('generation', attempt + 1, {
-        url: relay.endpoint, model: relay.model, relay: relayIndex + 1,
+        url: relay.endpoint, model: relay.model, relay: relayIndex + 1, secret: relay.key,
       })
       let response: Response
       try {
@@ -233,8 +233,8 @@ export async function generateStudioPreview(
           if (retry) continue
           break
         }
-        const errorBody = await readStudioJson(response, 16 * 1024, 500).catch(() => undefined)
-        observation.finish('http_error', { body: errorBody })
+        const body = await readStudioJson(response, 16 * 1024, 500, observation.bodyText).catch(() => undefined)
+        observation.finish('http_error', { body })
         if (response.status >= 500) throw new ApiError(502, 'studio_generation_uncertain')
         throw new ApiError(422, 'studio_generation_rejected')
       }
