@@ -65,6 +65,35 @@ describe('即时创作视觉图片审核', () => {
     expect(send).toHaveBeenCalledTimes(1)
   })
 
+  it('模型回复格式不合规时重试，日志记录脱敏摘要和固定原因', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const send = vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 'invalid ' + env.IMAGE_MODERATION_API_KEY } }] }))
+        .mockResolvedValueOnce(openRouterJson({ safe: true }))
+        .mockResolvedValueOnce(openRouterJson({ safe: true, category: 'None', intensity: 1, reason: '安全' }))
+      await expect(moderateStudioImage(sampleFile, env, signal(), send, 0)).resolves.toMatchObject({ safe: true })
+      expect(send).toHaveBeenCalledTimes(3)
+      const events = warn.mock.calls.map(([line]) => JSON.parse(String(line)))
+      expect(events.map(event => event.invalid_reason)).toEqual(['verdict_json', 'verdict_fields'])
+      expect(events[0].provider_body_excerpt).toContain('[REDACTED]')
+      expect(events[0].provider_body_excerpt).not.toContain(env.IMAGE_MODERATION_API_KEY)
+    } finally { warn.mockRestore() }
+  })
+
+  it.each([
+    [{ choices: [] }, 'response_shape'],
+    [{ choices: [{ message: { content: '{"safe":false}' } }] }, 'denied_verdict_fields'],
+    [{ choices: [{ message: { refusal: 'refused', content: '' } }] }, 'refused'],
+    [{ choices: [{ message: { content: '{"visible":false}' } }] }, 'image_not_visible'],
+  ])('接口结构错误、拒答或图片不可见时一次即停止', async (body, reason) => {
+    const send = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(body))
+    await expect(moderateStudioImage(sampleFile, env, signal(), send, 0)).rejects.toMatchObject({
+      status: 503, code: 'moderation_unavailable', reason,
+    })
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
   it('瞬时 5xx 或网络超时最多重试 2 次，重试成功则放行，持续失败则返回 503', async () => {
     const recover = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(new Response('bad gateway', { status: 502 }))

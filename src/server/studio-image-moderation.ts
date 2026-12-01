@@ -94,12 +94,21 @@ export function resolveStudioModerationConfig(env: StudioModerationEnv): StudioM
   return { apiKey, baseUrl, model, timeoutMs }
 }
 
+type InvalidModerationReason = 'response_shape' | 'verdict_json' | 'verdict_fields' | 'denied_verdict_fields' | 'refused' | 'image_not_visible'
+
+/** 区分接口结构、模型回复格式和明确拒答，日志只使用固定原因。 */
+class InvalidModerationResult extends ApiError {
+  constructor(readonly reason: InvalidModerationReason) {
+    super(503, 'moderation_unavailable')
+  }
+}
+
 /** 严格解析视觉模型返回的审核 JSON；缺失字段、拒答或不可见一律抛 503，不做安全默认值兜底。 */
 export function parseStudioModerationResponse(content: string): StudioModerationVerdict {
   const start = content.indexOf('{')
   const end = content.lastIndexOf('}')
   if (start === -1 || end <= start) {
-    throw new ApiError(503, 'moderation_unavailable')
+    throw new InvalidModerationResult('verdict_json')
   }
   let parsed: Record<string, unknown>
   try {
@@ -107,26 +116,27 @@ export function parseStudioModerationResponse(content: string): StudioModeration
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error()
     parsed = value as Record<string, unknown>
   } catch {
-    throw new ApiError(503, 'moderation_unavailable')
+    throw new InvalidModerationResult('verdict_json')
   }
 
-  if (parsed.refusal === true || parsed.visible === false) {
-    throw new ApiError(503, 'moderation_unavailable')
-  }
+  if (parsed.refusal === true) throw new InvalidModerationResult('refused')
+  if (parsed.visible === false) throw new InvalidModerationResult('image_not_visible')
   const { safe, category, intensity, reason } = parsed
-  if (typeof safe !== 'boolean') throw new ApiError(503, 'moderation_unavailable')
+  // 模型明确给出否定判断时，字段损坏也不能再试到一次放行为止。
+  const fieldError = safe === false ? 'denied_verdict_fields' : 'verdict_fields'
+  if (typeof safe !== 'boolean') throw new InvalidModerationResult(fieldError)
   if (typeof category !== 'string' || !(MODERATION_CATEGORIES as readonly string[]).includes(category)) {
-    throw new ApiError(503, 'moderation_unavailable')
+    throw new InvalidModerationResult(fieldError)
   }
   const typedCategory = category as StudioModerationCategory
-  if (safe && typedCategory !== 'None') throw new ApiError(503, 'moderation_unavailable')
-  if (!safe && typedCategory === 'None') throw new ApiError(503, 'moderation_unavailable')
+  if (safe && typedCategory !== 'None') throw new InvalidModerationResult(fieldError)
+  if (!safe && typedCategory === 'None') throw new InvalidModerationResult(fieldError)
   if (typeof intensity !== 'number' || !Number.isInteger(intensity) || intensity < 1 || intensity > 5) {
-    throw new ApiError(503, 'moderation_unavailable')
+    throw new InvalidModerationResult(fieldError)
   }
-  if (safe && intensity > 2) throw new ApiError(503, 'moderation_unavailable')
-  if (!safe && intensity < 3) throw new ApiError(503, 'moderation_unavailable')
-  if (typeof reason !== 'string' || !reason.trim()) throw new ApiError(503, 'moderation_unavailable')
+  if (safe && intensity > 2) throw new InvalidModerationResult(fieldError)
+  if (!safe && intensity < 3) throw new InvalidModerationResult(fieldError)
+  if (typeof reason !== 'string' || !reason.trim()) throw new InvalidModerationResult(fieldError)
 
   return {
     safe,
@@ -159,7 +169,11 @@ function isProviderContentRejection(error: { code?: string | number; message: st
 }
 
 function readMessageContent(body: unknown): string {
-  const choice = (body as { choices?: Array<{ message?: { content?: unknown } }> })?.choices?.[0]
+  const choice = (body as { choices?: Array<{ finish_reason?: unknown; message?: { content?: unknown; refusal?: unknown } }> })?.choices?.[0]
+  if (choice?.finish_reason === 'content_filter' || choice?.message?.refusal === true ||
+    (typeof choice?.message?.refusal === 'string' && choice.message.refusal.trim())) {
+    throw new InvalidModerationResult('refused')
+  }
   const content = choice?.message?.content
   if (typeof content === 'string') return content
   if (Array.isArray(content)) {
@@ -167,7 +181,7 @@ function readMessageContent(body: unknown): string {
       .map(part => (part && typeof part === 'object' && 'text' in part && typeof part.text === 'string' ? part.text : ''))
       .join('')
   }
-  throw new ApiError(503, 'moderation_unavailable')
+  throw new InvalidModerationResult('response_shape')
 }
 
 /** 单次调用 OpenAI 兼容视觉接口；网络、超时与 5xx 抛出可重试标记，内容拦截直接返回结果。 */
@@ -255,7 +269,9 @@ async function requestModerationOnce(
     else observation.finish('blocked', { moderation: verdict })
     return verdict
   } catch (error) {
-    observation.finish('invalid_result')
+    if (!(error instanceof InvalidModerationResult)) throw error
+    observation.finish('invalid_result', { invalidReason: error.reason })
+    if (error.reason === 'verdict_json' || error.reason === 'verdict_fields') throw new RetryableModerationError()
     throw error
   }
 }

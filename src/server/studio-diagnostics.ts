@@ -31,7 +31,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
 }
 
-/** 截取 400 响应的原文开头。先遮盖敏感值，以免在截断处留下凭据片段。 */
+/** 截取诊断所需的响应原文开头。先遮盖敏感值，以免在截断处留下凭据片段。 */
 function safeErrorExcerpt(text: string, secret?: string) {
   const prefix = text.slice(0, 2_048)
   const redacted = (secret ? prefix.replaceAll(secret, '[REDACTED]') : prefix)
@@ -89,9 +89,11 @@ export function createStudioDiagnostics(requestId: string = crypto.randomUUID())
       return {
         received(value: Response) { response = value },
         bodyText(text: string) {
-          if (response?.status === 400) excerpt = safeErrorExcerpt(text, endpoint?.secret)
+          if (response?.status === 400 || (stage === 'moderation' && response?.ok)) {
+            excerpt = safeErrorExcerpt(text, endpoint?.secret)
+          }
         },
-        finish(outcome: Outcome, details?: { body?: unknown; moderation?: { category: string; intensity: number }; verificationCodes?: readonly string[]; download?: StudioImageDownloadTrace }) {
+        finish(outcome: Outcome, details?: { body?: unknown; moderation?: { category: string; intensity: number }; verificationCodes?: readonly string[]; download?: StudioImageDownloadTrace; invalidReason?: string }) {
           const model = endpoint?.model
           const safeModel = model && /^[\w./:-]{1,128}$/.test(model) && !/^(?:sk|key|token|bearer)[_-]/i.test(model)
             ? model : undefined
@@ -105,7 +107,9 @@ export function createStudioDiagnostics(requestId: string = crypto.randomUUID())
             ...(endpoint ? { 'server.address': new URL(endpoint.url).hostname, model: safeModel, relay: endpoint.relay } : {}),
             ...(response ? { 'http.response.status_code': response.status, response_type: responseType(response), upstream_request_id: upstreamRequestId(response) } : {}),
             ...(response && (outcome === 'invalid_json' || details && 'body' in details) ? providerFields(details?.body) : {}),
-            ...(excerpt ? { provider_body_excerpt: excerpt } : {}),
+            ...(excerpt && (response?.status === 400 || outcome === 'invalid_result' || outcome === 'invalid_json')
+              ? { provider_body_excerpt: excerpt } : {}),
+            ...(details?.invalidReason ? { invalid_reason: details.invalidReason } : {}),
             ...(details?.verificationCodes?.length ? { verification_codes: details.verificationCodes } : {}),
             ...(details?.moderation ? { category: details.moderation.category, intensity: details.moderation.intensity } : {}),
             ...(details?.download ? {
