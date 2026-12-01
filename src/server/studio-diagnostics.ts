@@ -3,9 +3,9 @@ import { ApiError } from './util'
 
 export const studioRequestIdHeader = 'X-Request-ID'
 
-type Stage = 'moderation' | 'generation' | 'turnstile'
+type Stage = 'moderation' | 'generation' | 'generation_query' | 'generation_result' | 'turnstile'
 type Outcome = 'ok' | 'blocked' | 'cancelled' | 'http_error' | 'provider_error' | 'timeout'
-  | 'transport_error' | 'invalid_json' | 'response_too_large' | 'invalid_result' | 'result_unavailable' | 'verification_failed'
+  | 'transport_error' | 'invalid_json' | 'request_too_large' | 'response_too_large' | 'invalid_result' | 'result_unavailable' | 'verification_failed'
 
 const providerCodes = new Set([
   'invalid_request_error', 'unsupported_parameter', 'unsupported_value', 'invalid_parameter',

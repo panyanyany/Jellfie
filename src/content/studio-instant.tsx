@@ -122,6 +122,7 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
           : code === 'captcha_failed' ? t.captchaFailed
           : code === 'captcha_unavailable' || code === 'captcha_not_configured' ? t.captchaUnavailable
           : code === 'studio_generation_uncertain' ? t.instantUncertain
+          : code === 'studio_generation_image_too_large' ? t.generationImageTooLarge
           : response.status === 429 ? t.instantLimit
           : response.status === 503 ? t.unavailable
           : failedMessage

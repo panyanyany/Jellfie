@@ -1,3 +1,4 @@
+import { defApiModel, defApiOrigin, defApiRequestTooLarge, defApiSubmit, requestDefApiImage } from './studio-defapi'
 import { createStudioDiagnostics, readStudioJson } from './studio-diagnostics'
 import { site } from '#/config/site'
 import { isStudioGridSize, type StudioSubject } from '#/shared/studio-grid'
@@ -56,7 +57,7 @@ export function studioPreviewSubject(subject: string | undefined): StudioSubject
   throw new ApiError(400, 'studio_invalid_subject')
 }
 
-export type StudioRelay = { endpoint: string; key: string; model: string; resultHost?: string }
+export type StudioRelay = { endpoint: string; key: string; model: string; resultHost?: string; protocol?: 'defapi' }
 
 /** 校验完成的编辑接口配置。错误信息由调用入口生成，避免暴露原始配置。 */
 function parseStudioRelay({ endpoint, key, model = 'gpt-image-2', resultHost }: Record<string, unknown>): StudioRelay {
@@ -97,18 +98,28 @@ export function studioRelaysFromEnvironment(env: Record<string, string | undefin
     try {
       endpoint = new URL(base)
       const path = endpoint.pathname.replace(/\/+$/, '')
-      if (!path.endsWith('/v1') || endpoint.search || endpoint.hash) throw new Error()
-      endpoint.pathname = path + '/images/edits'
-      // 校验基础地址也用于阻止在启动日志里出现 URL 自带的凭据。
-      if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password) throw new Error()
+      if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw new Error()
+      if (endpoint.origin === defApiOrigin) {
+        if (!['', '/v1', '/api/gpt-image/gen'].includes(path)) throw new Error()
+      } else {
+        if (!path.endsWith('/v1')) throw new Error()
+        endpoint.pathname = path + '/images/edits'
+      }
     } catch {
       throw new ApiError(503, 'studio_unavailable', `Invalid ${prefix}BASE_URL`)
     }
     if (/[\r\n]/.test(key)) throw new ApiError(503, 'studio_unavailable', `Invalid ${prefix}KEY`)
+    if (endpoint.origin === defApiOrigin) {
+      if (model && model !== defApiModel && model !== 'gpt-image-2') throw new ApiError(503, 'studio_unavailable', `Invalid ${prefix}MODEL`)
+      relays.push({ endpoint: defApiSubmit, key: key.trim(), model: defApiModel, protocol: 'defapi' })
+      continue
+    }
     if (model && !/^gpt-image-[\w.-]+$/.test(model)) throw new ApiError(503, 'studio_unavailable', `Invalid ${prefix}MODEL`)
     relays.push(parseStudioRelay({ endpoint: endpoint.href, key, model }))
   }
-  return relays.length ? relays : studioRelays(env.STUDIO_IMAGE_RELAYS)
+  if (!relays.length) return studioRelays(env.STUDIO_IMAGE_RELAYS)
+  // 配置 DefAPI 即启用首选；同协议内保持编号顺序。
+  return [...relays.filter(relay => relay.protocol === 'defapi'), ...relays.filter(relay => relay.protocol !== 'defapi')]
 }
 
 /** 限制实际读取量，防止异常 multipart 或响应绕过长度头。 */
@@ -184,6 +195,15 @@ async function readRelayImage(image: RelayImage | undefined, relay: StudioRelay,
   return new Uint8Array(await readBounded(response.body, maxImageBytes, invalidCode))
 }
 
+/** 同步与异步中转共用最终图片校验。 */
+function validatedStudioImage(bytes: Uint8Array<ArrayBuffer>, kind: 'grid' | 'portrait') {
+  const type = sniffImageType(bytes), size = type && readStudioPhotoSize(bytes, type)
+  const validSize = size && (kind === 'portrait'
+    ? size[0] === size[1] && size[0] >= 1024 && size[0] <= 4096
+    : isStudioGridSize(...size))
+  return type && validSize && bytes.length <= maxImageBytes ? new Blob([bytes], { type }) : null
+}
+
 /** 明确限流才重试；网络和未知受理状态绝不自动重复付费提交。 */
 export async function generateStudioPreview(
   photo: File, relays: readonly StudioRelay[], signal: AbortSignal,
@@ -196,7 +216,30 @@ export async function generateStudioPreview(
     ? { portrait: catPortraitPrompt, grid: catExpressionSheetPrompt }
     : { portrait: portraitPrompt, grid: expressionSheetPrompt }
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(95_000)])
+  let requestTooLarge = false
   for (const [relayIndex, relay] of relays.entries()) {
+    if (relay.protocol === 'defapi') {
+      if (!download) throw new ApiError(503, 'studio_unavailable')
+      const url = await requestDefApiImage(photo, prompts[kind], kind, relay.key, deadline, request, diagnostics, relayIndex + 1)
+      if (url === defApiRequestTooLarge) {
+        requestTooLarge = true
+        continue
+      }
+      if (!url) continue
+      // 成品链接可能带签名，诊断只使用已知的中转地址。
+      const observation = diagnostics.begin('generation_result', 1, { url: relay.endpoint, model: relay.model, relay: relayIndex + 1 })
+      const bytes = await readRelayImage({ url }, relay, deadline, request, invalidCode, download).catch(() => {
+        observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout' : 'result_unavailable')
+        throw new ApiError(502, deadline.aborted ? 'studio_generation_uncertain' : invalidCode)
+      })
+      const result = validatedStudioImage(bytes, kind)
+      if (!result) {
+        observation.finish('invalid_result')
+        throw new ApiError(502, invalidCode)
+      }
+      observation.finish('ok')
+      return result
+    }
     for (let attempt = 0; attempt < 3; attempt++) {
       const form = new FormData()
       form.set('model', relay.model)
@@ -252,17 +295,15 @@ export async function generateStudioPreview(
           observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout' : 'result_unavailable')
           throw new ApiError(502, invalidCode)
         })
-      const type = sniffImageType(bytes), size = type && readStudioPhotoSize(bytes, type)
-      const validSize = size && (kind === 'portrait'
-        ? size[0] === size[1] && size[0] >= 1024 && size[0] <= 4096
-        : isStudioGridSize(...size))
-      if (!type || !validSize || bytes.length > maxImageBytes) {
+      const result = validatedStudioImage(bytes, kind)
+      if (!result) {
         observation.finish('invalid_result')
         throw new ApiError(502, invalidCode)
       }
       observation.finish('ok')
-      return new Blob([bytes], { type })
+      return result
     }
   }
+  if (requestTooLarge) throw new ApiError(413, 'studio_generation_image_too_large')
   throw new ApiError(503, 'studio_unavailable')
 }
