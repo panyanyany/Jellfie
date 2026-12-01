@@ -1,7 +1,6 @@
 import { lookup } from 'node:dns/promises'
 import { addAbortListener } from 'node:events'
-import { get as getHttp } from 'node:http'
-import { get as getHttps } from 'node:https'
+import { Agent, fetch } from 'undici'
 import { BlockList, isIP } from 'node:net'
 import type { StudioImageDownloadTrace } from '../server/studio-diagnostics'
 
@@ -51,9 +50,10 @@ export async function downloadStudioPublicImage(url: URL, signal: AbortSignal, l
   try {
     return await download(url, signal, limit, trace)
   } catch (error) {
-    if (error instanceof Error && 'code' in error && typeof error.code === 'string'
-      && /^(?:E[A-Z0-9_]+|ABORT_ERR|CERT_[A-Z0-9_]+|UNABLE_[A-Z0-9_]+|DEPTH_[A-Z0-9_]+|SELF_SIGNED_[A-Z0-9_]+)$/.test(error.code)
-      && error.code.length <= 64) trace.code = error.code
+    const failure = error instanceof Error && error.cause instanceof Error ? error.cause : error
+    if (failure instanceof Error && 'code' in failure && typeof failure.code === 'string'
+      && /^(?:E[A-Z0-9_]+|UND_ERR_[A-Z0-9_]+|ABORT_ERR|CERT_[A-Z0-9_]+|UNABLE_[A-Z0-9_]+|DEPTH_[A-Z0-9_]+|SELF_SIGNED_[A-Z0-9_]+)$/.test(failure.code)
+      && failure.code.length <= 64) trace.code = failure.code
     throw error
   }
 }
@@ -74,36 +74,44 @@ async function download(url: URL, signal: AbortSignal, limit: number, trace: Stu
   // 拒绝混合公网与私网的 DNS 结果。连接复用或二次解析会绕过已校验地址。
   if (!target || addresses.some(({ address }) => !isPublicAddress(address))) throw new Error('Invalid image destination')
 
-  const get = url.protocol === 'https:' ? getHttps : getHttp
-  trace.phase = 'connect_or_headers'
-  return new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
-    const request = get(url, {
-      agent: false, signal, family: target.family,
-      lookup: (_hostname, _options, callback) => callback(null, target.address, target.family),
-    }, async response => {
-      try {
-        trace.status = response.statusCode
-        if (response.statusCode !== 200) throw new Error('Image download failed')
-        trace.phase = 'body'
-        const chunks: Buffer[] = []
-        let length = 0
-        for await (const chunk of response) {
-          const bytes: Buffer = chunk
-          length += bytes.length
-          trace.bytes = length
-          if (length > limit) {
-            trace.phase = 'size_limit'
-            throw new Error('Image exceeds download limit')
-          }
-          chunks.push(bytes)
-        }
-        trace.phase = 'complete'
-        resolve(new Uint8Array(Buffer.concat(chunks, length)))
-      } catch (error) {
-        response.destroy()
-        reject(error)
-      }
-    })
-    request.once('error', reject)
+  // 每次下载使用独立的连接器，仅向连接层提供本次已验证的 DNS 结果。
+  const dispatcher = new Agent({
+    autoSelectFamily: true,
+    connect: {
+      lookup: (_hostname, options, callback) => {
+        if (options.all) callback(null, addresses)
+        else callback(null, target.address, target.family)
+      },
+    },
   })
+  trace.phase = 'connect_or_headers'
+  try {
+    const response = await fetch(url, { dispatcher, signal, redirect: 'manual', credentials: 'omit' })
+    trace.status = response.status
+    if (response.status !== 200 || !response.body) throw new Error('Image download failed')
+    trace.phase = 'body'
+    const reader = response.body.getReader()
+    const chunks: Uint8Array[] = []
+    let length = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        length += value.byteLength
+        trace.bytes = length
+        if (length > limit) {
+          trace.phase = 'size_limit'
+          throw new Error('Image exceeds download limit')
+        }
+        chunks.push(value)
+      }
+    } finally {
+      reader.releaseLock()
+    }
+    trace.phase = 'complete'
+    return new Uint8Array(Buffer.concat(chunks, length))
+  } finally {
+    // 中止读流、超限或拒绝重定向时也释放当前下载的连接。
+    await dispatcher.destroy()
+  }
 }
