@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import { Readable } from 'node:stream'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { downloadStudioPublicImage } from '../../src/runtime/studio-public-image'
+import type { StudioImageDownloadTrace } from '../../src/server/studio-diagnostics'
 
 const { lookup, get } = vi.hoisted(() => ({ lookup: vi.fn(), get: vi.fn() }))
 vi.mock('node:dns/promises', () => ({ lookup }))
@@ -48,7 +49,21 @@ it('拒绝重定向和超限内容', async () => {
   })
   const url = new URL('https://cdn.example/image')
   const signal = AbortSignal.timeout(1000)
-  await expect(downloadStudioPublicImage(url, signal, 5)).rejects.toThrow('Image download failed')
-  await expect(downloadStudioPublicImage(url, signal, 5)).rejects.toThrow('Image exceeds download limit')
+  const redirect: StudioImageDownloadTrace = {}
+  const size: StudioImageDownloadTrace = {}
+  await expect(downloadStudioPublicImage(url, signal, 5, redirect)).rejects.toThrow('Image download failed')
+  await expect(downloadStudioPublicImage(url, signal, 5, size)).rejects.toThrow('Image exceeds download limit')
+  expect(redirect).toMatchObject({ host: 'cdn.example', status: 302, phase: 'connect_or_headers', bytes: 0 })
+  expect(size).toMatchObject({ status: 200, phase: 'size_limit', bytes: 6 })
   expect(get).toHaveBeenCalledTimes(2)
+})
+
+it('DNS 错误记录网络码和脱敏地址', async () => {
+  lookup.mockRejectedValue(Object.assign(new Error('private detail'), { code: 'EAI_AGAIN' }))
+  const trace: StudioImageDownloadTrace = {}
+  await expect(downloadStudioPublicImage(new URL('https://cdn.example/output.png?sig=secret#fragment'),
+    AbortSignal.timeout(1000), 5, trace)).rejects.toThrow('private detail')
+  expect(trace).toEqual({
+    host: 'cdn.example', url: 'https://cdn.example/output.png', phase: 'dns', bytes: 0, code: 'EAI_AGAIN',
+  })
 })

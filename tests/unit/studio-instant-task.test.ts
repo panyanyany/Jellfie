@@ -58,7 +58,7 @@ it('成功提交后只用任务编号轮询，临时故障也不重发生成', a
     expect(request.method).toBe('POST')
     expect(request.body).toBe(JSON.stringify({ taskId }))
   }
-  expect(activity.mock.calls.flat()).toEqual(['queued', 'reconnecting', 'reconnecting', 'moderating', 'generating', 'reconnecting'])
+  expect(activity.mock.calls.flat()).toEqual(['queued', 'moderating', 'generating'])
 })
 
 it('代理返回 499 时提交状态不明，不能换新编号重发', () => {

@@ -3,6 +3,7 @@ import { addAbortListener } from 'node:events'
 import { get as getHttp } from 'node:http'
 import { get as getHttps } from 'node:https'
 import { BlockList, isIP } from 'node:net'
+import type { StudioImageDownloadTrace } from '../server/studio-diagnostics'
 
 const nonPublicV4 = new BlockList()
 for (const [address, prefix] of [
@@ -39,36 +40,64 @@ async function lookupImageHost(hostname: string, signal: AbortSignal) {
   }
 }
 
-/** Node 直连已校验的地址，保留原域名做 Host 和 TLS 校验。 */
-export async function downloadStudioPublicImage(url: URL, signal: AbortSignal, limit: number) {
+/** Node 直连已校验的地址，保留原域名做 Host 和 TLS 校验。诊断只保留精简字段。 */
+export async function downloadStudioPublicImage(url: URL, signal: AbortSignal, limit: number, trace: StudioImageDownloadTrace = {}) {
+  if (url.protocol === 'http:' || url.protocol === 'https:') {
+    trace.host = url.hostname
+    trace.url = (url.origin + url.pathname).slice(0, 512)
+  }
+  trace.phase = 'url'
+  trace.bytes = 0
+  try {
+    return await download(url, signal, limit, trace)
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && typeof error.code === 'string'
+      && /^(?:E[A-Z0-9_]+|ABORT_ERR|CERT_[A-Z0-9_]+|UNABLE_[A-Z0-9_]+|DEPTH_[A-Z0-9_]+|SELF_SIGNED_[A-Z0-9_]+)$/.test(error.code)
+      && error.code.length <= 64) trace.code = error.code
+    throw error
+  }
+}
+
+/** 更新当前失败阶段与接收字节，保留原下载行为。 */
+async function download(url: URL, signal: AbortSignal, limit: number, trace: StudioImageDownloadTrace) {
   if (!['http:', 'https:'].includes(url.protocol) || url.port || url.username || url.password) {
     throw new Error('Invalid image URL')
   }
   signal.throwIfAborted()
   const hostname = url.hostname.replace(/^\[|\]$/g, '')
   const family = isIP(hostname)
+  trace.phase = 'dns'
   const addresses = family ? [{ address: hostname, family }] : await lookupImageHost(hostname, signal)
   signal.throwIfAborted()
+  trace.phase = 'address_check'
   const target = addresses[0]
   // 拒绝混合公网与私网的 DNS 结果。连接复用或二次解析会绕过已校验地址。
   if (!target || addresses.some(({ address }) => !isPublicAddress(address))) throw new Error('Invalid image destination')
 
   const get = url.protocol === 'https:' ? getHttps : getHttp
+  trace.phase = 'connect_or_headers'
   return new Promise<Uint8Array<ArrayBuffer>>((resolve, reject) => {
     const request = get(url, {
       agent: false, signal, family: target.family,
       lookup: (_hostname, _options, callback) => callback(null, target.address, target.family),
     }, async response => {
       try {
+        trace.status = response.statusCode
         if (response.statusCode !== 200) throw new Error('Image download failed')
+        trace.phase = 'body'
         const chunks: Buffer[] = []
         let length = 0
         for await (const chunk of response) {
           const bytes: Buffer = chunk
           length += bytes.length
-          if (length > limit) throw new Error('Image exceeds download limit')
+          trace.bytes = length
+          if (length > limit) {
+            trace.phase = 'size_limit'
+            throw new Error('Image exceeds download limit')
+          }
           chunks.push(bytes)
         }
+        trace.phase = 'complete'
         resolve(new Uint8Array(Buffer.concat(chunks, length)))
       } catch (error) {
         response.destroy()

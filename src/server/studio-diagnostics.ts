@@ -13,6 +13,15 @@ const providerCodes = new Set([
   'invalid_api_key', 'authentication_error', 'permission_denied', 'rate_limit_exceeded',
   'insufficient_quota', 'content_policy_violation', 'server_error', 'upstream_error',
 ])
+
+export type StudioImageDownloadTrace = {
+  host?: string
+  url?: string
+  phase?: 'url' | 'dns' | 'address_check' | 'connect_or_headers' | 'body' | 'size_limit' | 'complete'
+  status?: number
+  code?: string
+  bytes?: number
+}
 const providerParams = new Set([
   'model', 'image', 'image_url', 'input', 'messages', 'temperature', 'max_tokens', 'reasoning',
   'include_reasoning', 'response_format', 'output_format', 'quality', 'size', 'n',
@@ -82,7 +91,7 @@ export function createStudioDiagnostics(requestId: string = crypto.randomUUID())
         bodyText(text: string) {
           if (response?.status === 400) excerpt = safeErrorExcerpt(text, endpoint?.secret)
         },
-        finish(outcome: Outcome, details?: { body?: unknown; moderation?: { category: string; intensity: number }; verificationCodes?: readonly string[] }) {
+        finish(outcome: Outcome, details?: { body?: unknown; moderation?: { category: string; intensity: number }; verificationCodes?: readonly string[]; download?: StudioImageDownloadTrace }) {
           const model = endpoint?.model
           const safeModel = model && /^[\w./:-]{1,128}$/.test(model) && !/^(?:sk|key|token|bearer)[_-]/i.test(model)
             ? model : undefined
@@ -99,6 +108,14 @@ export function createStudioDiagnostics(requestId: string = crypto.randomUUID())
             ...(excerpt ? { provider_body_excerpt: excerpt } : {}),
             ...(details?.verificationCodes?.length ? { verification_codes: details.verificationCodes } : {}),
             ...(details?.moderation ? { category: details.moderation.category, intensity: details.moderation.intensity } : {}),
+            ...(details?.download ? {
+              download_host: details.download.host,
+              download_url: details.download.url,
+              download_phase: details.download.phase,
+              download_http_status: details.download.status,
+              download_error_code: details.download.code,
+              download_bytes: details.download.bytes,
+            } : {}),
           }
           const line = JSON.stringify(event)
           if (outcome === 'ok' || outcome === 'blocked' || outcome === 'cancelled' || outcome === 'verification_failed') console.info(line)

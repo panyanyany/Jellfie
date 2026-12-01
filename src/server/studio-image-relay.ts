@@ -1,5 +1,5 @@
 import { defApiModel, defApiOrigin, defApiRequestTooLarge, defApiSubmit, requestDefApiImage, resumeDefApiImage, startStudioSubmission, type StudioGenerationLifecycle } from './studio-defapi'
-import { createStudioDiagnostics, readStudioJson } from './studio-diagnostics'
+import { createStudioDiagnostics, readStudioJson, type StudioImageDownloadTrace } from './studio-diagnostics'
 import { site } from '#/config/site'
 import { isStudioGridSize, type StudioSubject } from '#/shared/studio-grid'
 import { sniffImageType } from './image-type'
@@ -171,19 +171,20 @@ export async function readStudioPreviewFile(request: Request) {
 
 type RelayImage = { b64_json?: unknown; url?: unknown }
 
-type StudioImageDownload = (url: URL, signal: AbortSignal, limit: number) => Promise<Uint8Array<ArrayBuffer>>
+type StudioImageDownload = (url: URL, signal: AbortSignal, limit: number, trace?: StudioImageDownloadTrace) => Promise<Uint8Array<ArrayBuffer>>
 
 /** 优先接收 Base64。URL 下载交给宿主，默认保留 Workers 的固定域名规则。 */
-async function readRelayImage(image: RelayImage | undefined, relay: StudioRelay, signal: AbortSignal, request: typeof fetch, invalidCode: string, download?: StudioImageDownload) {
+async function readRelayImage(image: RelayImage | undefined, relay: StudioRelay, signal: AbortSignal, request: typeof fetch, invalidCode: string, download?: StudioImageDownload, trace?: StudioImageDownloadTrace) {
   if (typeof image?.b64_json === 'string' && image.b64_json.length <= Math.ceil(maxImageBytes * 4 / 3) + 4 && image.b64_json.trim()) {
     const binary = atob(image.b64_json)
     const bytes = new Uint8Array(binary.length)
     for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i)
     return bytes
   }
+  if (trace) trace.phase = 'url'
   if (typeof image?.url !== 'string') throw new Error('Missing relay image')
   const url = new URL(image.url)
-  if (download) return download(url, signal, maxImageBytes)
+  if (download) return download(url, signal, maxImageBytes, trace)
   if (url.protocol !== 'https:' || url.hostname !== relay.resultHost || url.port || url.username || url.password) {
     throw new Error('Invalid relay image origin')
   }
@@ -219,21 +220,22 @@ export async function generateStudioPreview(
   /** 新提交与恢复查询使用同一成品下载及图片校验边界。 */
   async function resultFromDefApi(result: { imageUrl: string; deadline: AbortSignal }, relay: StudioRelay, relayIndex: number) {
     const { imageUrl, deadline } = result
-    // 成品链接可能带签名，诊断只使用已知的中转地址。
+    // 中转地址和成品下载分别记录，取图日志不带签名查询参数。
     const observation = diagnostics.begin('generation_result', 1, { url: relay.endpoint, model: relay.model, relay: relayIndex + 1 })
-    const bytes = await readRelayImage({ url: imageUrl }, relay, deadline, request, invalidCode, download).then(image => {
+    const trace: StudioImageDownloadTrace | undefined = download ? {} : undefined
+    const bytes = await readRelayImage({ url: imageUrl }, relay, deadline, request, invalidCode, download, trace).then(image => {
       deadline.throwIfAborted()
       return image
     }).catch(() => {
-      observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout' : 'result_unavailable')
+      observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout' : 'result_unavailable', { download: trace })
       throw new ApiError(502, deadline.aborted ? 'studio_generation_uncertain' : invalidCode)
     })
     const image = validatedStudioImage(bytes, kind)
     if (!image) {
-      observation.finish('invalid_result')
+      observation.finish('invalid_result', { download: trace })
       throw new ApiError(502, invalidCode)
     }
-    observation.finish('ok')
+    observation.finish('ok', { download: trace })
     return image
   }
 
@@ -315,21 +317,22 @@ export async function generateStudioPreview(
           throw new ApiError(502, deadline.aborted ? 'studio_generation_uncertain' : invalidCode)
         })
       const image = Array.isArray(record?.data) ? record.data[0] : undefined
-      const bytes = await readRelayImage(image, relay, deadline, request, invalidCode, download)
+      const trace: StudioImageDownloadTrace | undefined = download ? {} : undefined
+      const bytes = await readRelayImage(image, relay, deadline, request, invalidCode, download, trace)
         .then(image => {
           deadline.throwIfAborted()
           return image
         })
         .catch(() => {
-          observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout' : 'result_unavailable')
+          observation.finish(signal.aborted ? 'cancelled' : deadline.aborted ? 'timeout' : 'result_unavailable', { download: trace })
           throw new ApiError(502, deadline.aborted ? 'studio_generation_uncertain' : invalidCode)
         })
       const result = validatedStudioImage(bytes, kind)
       if (!result) {
-        observation.finish('invalid_result')
+        observation.finish('invalid_result', { download: trace })
         throw new ApiError(502, invalidCode)
       }
-      observation.finish('ok')
+      observation.finish('ok', { download: trace })
       return result
     }
   }

@@ -163,7 +163,7 @@ describe('即时四格创作中转', () => {
       .mockResolvedValueOnce(new TextEncoder().encode('not an image'))
     await expect(generateStudioPreview(photo, relays, signal(), send, 'grid', 'face', download))
       .resolves.toMatchObject({ type: 'image/jpeg' })
-    expect(download).toHaveBeenCalledWith(new URL(imageUrl), expect.any(AbortSignal), 10 * 1024 * 1024)
+    expect(download).toHaveBeenCalledWith(new URL(imageUrl), expect.any(AbortSignal), 10 * 1024 * 1024, expect.any(Object))
     expect((send.mock.calls[0][1]?.body as FormData).get('response_format')).toBeNull()
     await expect(generateStudioPreview(photo, relays, signal(), send, 'grid', 'face', download))
       .rejects.toMatchObject({ code: 'studio_invalid_grid' })
@@ -235,7 +235,7 @@ describe('DefAPI GPT-Image-2', () => {
       ...(kind === 'portrait' ? { quality: 'high' } : {}),
     })
     expect(send.mock.calls.map(([url]) => String(url))).toEqual(kind === 'portrait' ? [submit, query, query] : [submit, query])
-    expect(download).toHaveBeenCalledWith(new URL(imageUrl), expect.any(AbortSignal), 10 * 1024 * 1024)
+    expect(download).toHaveBeenCalledWith(new URL(imageUrl), expect.any(AbortSignal), 10 * 1024 * 1024, expect.any(Object))
     expect(Buffer.from(await result.arrayBuffer()).equals(output)).toBe(true)
   })
 

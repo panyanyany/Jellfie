@@ -1,6 +1,6 @@
 import { isStudioPortraitId, studioPortraitIdHeader } from '#/shared/studio-portrait-id'
 
-export type StudioTaskActivity = 'queued' | 'moderating' | 'generating' | 'reconnecting'
+export type StudioTaskActivity = 'queued' | 'moderating' | 'generating'
 type StudioTaskAction = 'status' | 'result'
 type TaskRequest = (action: StudioTaskAction, request: RequestInit) => Promise<Response>
 
@@ -63,7 +63,6 @@ export async function waitForStudioTask(
   let failures = 0
   async function waitAfterFailure() {
     if (++failures >= maxConsecutiveFailures) throw new Error('Studio task temporarily unreachable')
-    showActivity('reconnecting')
     await waitForNextPoll(signal)
   }
 

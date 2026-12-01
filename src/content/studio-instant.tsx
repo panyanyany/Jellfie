@@ -324,7 +324,6 @@ export function StudioInstant({ subject, hydrated }: { subject: StudioSubject; h
   const status = pending === 'prepare' ? t.preparingPortrait
     : taskActivity === 'queued' ? t.status.queued
     : taskActivity === 'moderating' ? t.taskModerating
-    : taskActivity === 'reconnecting' ? t.taskReconnecting
     : pending === 'portrait' ? t.generatingDraft : pending === 'grid' ? t.status.processing : null
   const blockedByCaptcha = requiresCaptcha && !token && !portraitTaskKnown
   const captchaWidget = requiresCaptcha && siteKey ? (
