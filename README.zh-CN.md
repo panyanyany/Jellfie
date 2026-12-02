@@ -33,22 +33,14 @@ pnpm check && pnpm test && pnpm build
 pnpm preview
 ```
 
-## 自托管图片创作与推荐 AI 生图 API
+## 自托管图片创作
 
 Jellfie 同时内置自托管创作服务端（`pnpm studio`），支持上传人像或猫咪照片先提取头部，再生成匹配的 **2×2 四格表情图集**（平静、惊恐、委屈、受击），直接在网页试玩或打包成 Windows 离线壁纸 ZIP。
 
-### 推荐 AI 生图网关：[DefAPI](https://defapi.org)
-
-Jellfie 的示例图与四格表情生成管线在服务端首选 **[DefAPI](https://defapi.org)** —— 一个高性价比、开箱即用的 AI 生图与图片编辑 API 中转站，无需逐家折腾上游模型账号。
-
-- 复制 `.env.example` 为 `.env`，填入 Cloudflare Turnstile 密钥、视觉内容审核密钥与至少一个生图中转配置。
-- 使用 **[DefAPI（defapi.org）](https://defapi.org)** 时，设置 `STUDIO_IMAGE_RELAY_1_BASE_URL=https://api.defapi.org` 并填写 `STUDIO_IMAGE_RELAY_1_KEY`，模型留空即默认使用 `openai/gpt-image-2`（配置后优先使用 DefAPI）。其他 OpenAI 兼容中转使用以 `/v1` 结尾的地址。DefAPI 单次 JSON 请求上限为 10 MiB，扣除 Base64 开销后原图建议控制在 7.5 MiB 以内。
-
-### Redis 与本地素材准备
-
-1. 在内网运行 **Redis 7+**（`REDIS_URL` 留空默认连 `redis://127.0.0.1:6379`；设置内存上限时建议使用 `noeviction`）。提取头部时完成人机验证和视觉图片审核，并将生成的头部图暂存 Redis 30 分钟；生成四格表情时直接复用暂存头部图，无需重复上传或再次验证。
-2. 构建前按 [studio-assets.txt](studio-assets.txt) 准备好本地素材（来源说明见 [第三方素材声明](public/jellfie/THIRD_PARTY.md)）；缺少必要文件时服务端会自动禁用创作入口。
-3. 构建并启动创作服务：
+1. 复制 `.env.example` 为 `.env`，填入 Cloudflare Turnstile 密钥、视觉内容审核密钥与至少一个生图中转配置。服务端默认优先适配 [DefAPI](https://defapi.org)（设置 `STUDIO_IMAGE_RELAY_1_BASE_URL=https://api.defapi.org` 与 `STUDIO_IMAGE_RELAY_1_KEY`，模型留空即使用 `openai/gpt-image-2`），也兼容其他以 `/v1` 结尾的 OpenAI 风格中转。DefAPI 单次 JSON 请求上限为 10 MiB，扣除 Base64 开销后原图建议控制在 7.5 MiB 以内。
+2. 在内网运行 **Redis 7+**（`REDIS_URL` 留空默认连 `redis://127.0.0.1:6379`；设置内存上限时建议使用 `noeviction`）。提取头部时完成人机验证和视觉图片审核，并将生成的头部图暂存 Redis 30 分钟；生成四格表情时直接复用暂存头部图，无需重复上传或再次验证。
+3. 构建前按 [studio-assets.txt](studio-assets.txt) 准备好本地素材（来源说明见 [第三方素材声明](public/jellfie/THIRD_PARTY.md)）；缺少必要文件时服务端会自动禁用创作入口。
+4. 构建并启动创作服务：
 
 ```sh
 pnpm install --frozen-lockfile
