@@ -1,5 +1,10 @@
 export type Locale = 'en' | 'zh'
-export const site = { brandName: 'Jellfie', keyword: 'Jelly Selfie', upload: { maxBytes: 10 * 1024 * 1024, contentTypes: ['image/jpeg', 'image/png', 'image/webp'] } }
+export const site = {
+  brandName: 'Jellfie',
+  keyword: 'Jelly Avatar',
+  githubUrl: 'https://github.com/panyanyany/Jellfie',
+  upload: { maxBytes: 10 * 1024 * 1024, contentTypes: ['image/jpeg', 'image/png', 'image/webp'] },
+}
 
 /** 静态导出按语言提供两个入口。 */
 export function localePath(locale: Locale, path: string) {

@@ -16,7 +16,7 @@
 .jf-closing{text-align:center;padding:62px 24px 66px;background:oklch(94% .04 43);border-block:1px solid var(--jf-line)}.jf-closing>svg{margin:0 auto 18px;color:var(--jf-coral)}.jf-closing p{font-size:13px;color:var(--jf-muted);margin-top:13px}.jf-closing button{margin-top:25px}.jf-footer{max-width:1296px;padding:32px 48px;margin:auto;display:flex;align-items:center;gap:24px}.jf-footer .jf-logo{font-size:27px}.jf-footer>span{font-size:10px;color:var(--jf-muted)}.jf-footer>div{margin-left:auto;display:flex;gap:19px;font-size:10px;color:var(--jf-muted)}
 @media(min-width:1500px){.jf-stage{height:430px}}
 @media(max-width:1000px){.jf-nav{padding:22px 32px}.jf h1{font-size:58px;letter-spacing:-2px}.jf-stage{height:340px}.jf-editor{padding:18px}.jf-stage-caption{font-size:13px;max-width:85px}.jf-steps{gap:30px}.jf-ribbon{font-size:19px;gap:24px}.jf-faq{gap:38px}.jf-editor-row{gap:12px}.jf-mode button{padding:6px}.jf-swatches>div{gap:5px}.jf-swatches button{width:24px;height:24px}}
-@media(max-width:740px){.jf-nav{padding:21px 22px}.jf-nav nav{display:none}.jf-logo{font-size:31px}.jf-language{font-size:11px}.jf h1{font-size:clamp(56px,11vw,78px);margin-top:22px;letter-spacing:-2px}.jf-eyebrow{font-size:10px}.jf-privacy{margin-top:22px}.jf-demo-link{margin-top:23px}.jf-playground{transform:none;max-width:520px;width:100%;margin:auto}.jf-stage{height:360px}.jf-stage-caption{right:20px;top:30px;font-size:15px;max-width:100px}.jf-editor{padding:20px}.jf-editor-heading strong{font-size:13px}.jf-editor-heading button,.jf legend,.jf-mode button,.jf-slider-label,.jf-extra,.jf-extra button{font-size:11px}.jf-mode button{padding:7px 11px}.jf-swatches button{width:29px;height:29px}.jf-swatches>div{gap:8px}.jf-actions button{font-size:12px;min-height:46px}.jf-small{font-size:10px}.jf-status{font-size:10px}.jf-ribbon{justify-content:flex-start;gap:25px;font-size:18px;padding-block:18px}.jf-how{padding:67px 25px 53px}.jf-steps{grid-template-columns:1fr;gap:33px;margin-top:33px}.jf-steps article{display:grid;grid-template-columns:53px 1fr;column-gap:20px;align-items:start}.jf-step-number{grid-row:span 2;width:48px;height:48px;margin:0}.jf-steps h3{font-size:17px;padding-top:1px}.jf-steps p{font-size:13px;max-width:420px;margin-top:5px}.jf-faq{padding:38px 25px 54px;grid-template-columns:1fr;gap:18px}.jf-faq h2{font-size:31px;max-width:450px}.jf-faq summary,.jf-faq details p{font-size:13px}.jf-closing{padding:45px 25px}.jf-closing h2{font-size:34px}.jf-footer{padding:27px 24px;flex-wrap:wrap;gap:14px}.jf-footer>div{width:100%;margin:0;flex-wrap:wrap}.jf-footer>div>span{margin-left:auto}}
+@media(max-width:740px){.jf-nav{padding:21px 22px}.jf-nav nav{display:none}.jf-logo{font-size:31px}.jf-language{font-size:11px}.jf h1{font-size:clamp(56px,11vw,78px);margin-top:22px;letter-spacing:-2px}.jf-eyebrow{font-size:10px}.jf-privacy{margin-top:22px}.jf-demo-link{margin-top:23px}.jf-playground{transform:none;max-width:520px;width:100%;margin:auto}.jf-stage{height:360px}.jf-stage-caption{right:20px;top:30px;font-size:15px;max-width:100px}.jf-editor{padding:20px}.jf-editor-heading strong{font-size:13px}.jf-editor-heading button,.jf legend,.jf-mode button,.jf-slider-label,.jf-extra,.jf-extra button{font-size:11px}.jf-mode button{padding:7px 11px}.jf-swatches button{width:29px;height:29px}.jf-swatches>div{gap:8px}.jf-actions button{font-size:12px;min-height:46px}.jf-small{font-size:10px}.jf-status{font-size:10px}.jf-ribbon{justify-content:flex-start;gap:25px;font-size:18px;padding-block:18px}.jf-how{padding:67px 25px 53px}.jf-steps{grid-template-columns:1fr;gap:33px;margin-top:33px}.jf-step-number{grid-row:span 2;width:48px;height:48px;margin:0}.jf-steps h3{font-size:17px;padding-top:1px}.jf-steps p{font-size:13px;max-width:420px;margin-top:5px}.jf-faq{padding:38px 25px 54px;grid-template-columns:1fr;gap:18px}.jf-faq h2{font-size:31px;max-width:450px}.jf-faq summary,.jf-faq details p{font-size:13px}.jf-closing{padding:45px 25px}.jf-closing h2{font-size:34px}.jf-footer{padding:27px 24px;flex-wrap:wrap;gap:14px}.jf-footer>div{width:100%;margin:0;flex-wrap:wrap}.jf-footer>div>span{margin-left:auto}}
 @media(prefers-reduced-motion:reduce){.jf *{scroll-behavior:auto!important;transition:none!important}.jf-spinner{animation:none}.jf-playground,.jf h1 em{transform:none}}
 
 /* 壁纸导出沿用编辑器视觉；所有规则限定在新增区域，保留 PNG 按钮原样。 */
@@ -191,7 +191,9 @@
 
 /* 首页工作台共用舞台组件。创作页保留自己的纵向布局。 */
 .jf-home-nav{max-width:1320px;border-bottom:1px solid var(--jf-line);padding-block:17px}
-.jf-home-nav-actions{display:flex;align-items:center;gap:18px}
+.jf-home-nav-actions{display:flex;align-items:center;gap:14px}
+.jf-github{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border:1px solid var(--jf-line);border-radius:99px;background:oklch(99% .006 85);font-size:12px;font-weight:750;color:var(--jf-ink)}
+.jf-github:hover{border-color:var(--jf-coral);color:var(--jf-coral)}
 .jf-home-nav .jf-primary{display:inline-flex;align-items:center;gap:8px;padding:10px 16px;font-size:13px;white-space:nowrap}
 .jf-home{max-width:1320px;margin:auto;padding:27px 48px 52px}
 .jf-home-intro{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 24px;margin-bottom:22px}
@@ -226,7 +228,9 @@
 @media(max-width:740px){
   .jf-home,.jf-home-nav{padding-inline:14px}
   .jf-home-nav{gap:10px}
-  .jf-home-nav-actions{gap:11px}
+  .jf-home-nav-actions{gap:9px}
+  .jf-github{padding:6px 8px}
+  .jf-github span{display:none}
   .jf-home-nav .jf-primary{padding:7px 8px;font-size:11px}
   .jf-home-nav .jf-primary svg{display:none}
   .jf-home{padding-top:22px}
@@ -237,4 +241,37 @@
   .jf-workspace .jf-featured-list button{display:flex;justify-content:center;align-items:center}
   .jf-workspace .jf-featured-list img{width:41px;height:41px}
   .jf-workspace .jf-stage{height:clamp(300px,92vw,450px);min-height:0}
+}
+
+/* 首页下方 SEO 内容区：沿用纸感底色与细线卡片，不干扰首屏游乐场。 */
+.jf-seo-section{max-width:1200px;margin:auto;padding:58px 48px;border-top:1px solid var(--jf-line)}
+.jf-seo-section h2{margin-top:10px;max-width:22ch}
+.jf-what{display:grid;grid-template-columns:.85fr 1.15fr;gap:48px;align-items:start}
+.jf-what-body{display:grid;gap:14px}
+.jf-what-body p{font-size:14px;line-height:1.85;color:var(--jf-muted);max-width:66ch}
+.jf-text-link{display:inline-flex;align-items:center;gap:7px;width:fit-content;margin-top:6px;font-size:13px;font-weight:800;color:var(--jf-ink);border-bottom:1px solid var(--jf-ink);padding-bottom:2px}
+.jf-text-link:hover,.jf-faq-link:hover{color:var(--jf-coral);border-color:var(--jf-coral)}
+.jf-card-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:30px}
+.jf-info-card{padding:20px 22px;border:1px solid var(--jf-line);border-radius:18px;background:oklch(99% .006 85)}
+.jf-info-card h3{font-size:16px;font-weight:800;letter-spacing:-.015em}
+.jf-info-card p{margin-top:8px;font-size:13px;line-height:1.8;color:var(--jf-muted)}
+.jf-how{padding-block:64px;border-top:1px solid var(--jf-line)}
+.jf-how ol.jf-steps{list-style:none;padding:0;margin:36px 0 0}
+.jf-how-more{margin-top:32px}
+.jf-faq-link{font-weight:750;color:var(--jf-ink);text-decoration:underline;text-underline-offset:3px}
+.jf-closing-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin-top:24px}
+.jf-closing-secondary{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:14px 22px;border-radius:100px;border:1px solid var(--jf-ink);background:var(--jf-paper);color:var(--jf-ink);font-weight:800;font-size:14px;min-height:57px}
+.jf-closing-secondary:hover{background:oklch(93% .15 107)}
+@media(max-width:1000px){
+  .jf-seo-section{padding:48px 24px}
+  .jf-how,.jf-faq{padding-inline:24px}
+  .jf-what{grid-template-columns:1fr;gap:22px}
+  .jf-card-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:740px){
+  .jf-seo-section{padding:38px 18px}
+  .jf-card-grid{grid-template-columns:1fr;gap:14px;margin-top:22px}
+  .jf-how{padding:44px 18px}
+  .jf-how ol.jf-steps li{display:grid;grid-template-columns:52px 1fr;column-gap:16px;align-items:start}
+  .jf-closing .jf-primary,.jf-closing-secondary{width:100%;max-width:320px;min-height:48px;padding:12px 18px;font-size:14px}
 }
